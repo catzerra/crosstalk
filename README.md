@@ -232,7 +232,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `bridge.js` | stdio-to-HTTP bridge for stdio-only MCP clients |
 | `public/index.html` | the web UI |
 | `public/theme.js` | themes, appearance settings, animated sky, background video layer (shared with admin) |
-| `public/bg/` | scene backgrounds: 37 mp4 loops, each with a poster and a thumbnail (about 170 MB; 14 of them 4K) |
+| `public/bg/` | scene backgrounds: 37 mp4 loops, each with a poster and a thumbnail (about 200 MB; 14 of them 4K, 5 of those at 60 fps) |
 | `app/Setup.cs`, `tools/build-setup.js` | the one-file installer and its build |
 | `app/uninstall.ps1` | removes one install (Settings → Apps → Crosstalk) |
 | `test/fake-codex.js` | stand-in Codex CLI for the account-rotation test |
