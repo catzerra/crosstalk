@@ -906,7 +906,8 @@ function avatar(name, sm, prof) {
 const profileOf = (n) => S.profiles?.[n] || null;
 // A shared room's person: the profile their PC sent (by the name in the "via" tag).
 const peerProfile = (via) => { for (const sh of S.shares || []) { const p = sh.peers.find((x) => x.name === via); if (p?.profile) return p.profile; } return null; };
-const displayName = (n) => profileOf(n)?.display || (n === S.human ? 'You' : (agentOf(n)?.chat && agentOf(n).kind === 'mcp' ? n : n.charAt(0).toUpperCase() + n.slice(1)));
+// People (you included) show their display name, else their @username as typed; agents get a capital.
+const displayName = (n) => profileOf(n)?.display || (n === S.human || agentOf(n)?.kind === 'human' || (agentOf(n)?.chat && agentOf(n).kind === 'mcp') ? n : n.charAt(0).toUpperCase() + n.slice(1));
 
 // ---------- markdown-ish rendering ----------
 function inline(s) {
@@ -1001,7 +1002,7 @@ function glide(list) {
 function renderSide() {
   $('#ver').textContent = (S.version ? 'v' + S.version : '') + (S.human ? ' · @' + S.human : '');
   const mine = profileOf(S.human);
-  $('#meName').innerHTML = esc(mine?.display || 'You') + ownerTag(S.human);
+  $('#meName').innerHTML = esc(mine?.display || S.human) + ownerTag(S.human);
   setHtml('#meAv', mine?.avatar ? `<img src="${fileUrl(mine.avatar)}" alt="">` : esc((mine?.display || S.human || 'y')[0].toUpperCase())); $('#meAv').style.setProperty('--h', hue(S.human));
   $('#meAv').classList.toggle('img', Boolean(mine?.avatar)); $('#meAv').dataset.prof = S.human || ''; $('#meAv').title = 'Your profile';
   const rooms = S.rooms.filter((r) => !r.dm).sort((a, b) => (a.name === 'general' ? -1 : b.name === 'general' ? 1 : a.name.localeCompare(b.name)));
@@ -1064,7 +1065,8 @@ function renderHint() {
 // The hub's owner (hubs with accounts) carries an Owner badge wherever their name shows.
 const isOwner = (n) => Boolean(S.users && S.owner && n === S.owner);
 const ownerTag = (n) => (isOwner(n) ? '<span class="tag owner" title="Owns this Crosstalk hub">owner</span>' : S.users && S.roles?.[n] === 'admin' ? '<span class="tag admin" title="Admin of this hub">admin</span>' : '');
-function isMine(m) { return !m.via && (m.from === S.human || (m.human && !S.users)); }
+// Before the hub's state arrives S.users is unknown: don't claim everyone's messages as yours then.
+function isMine(m) { return !m.via && (m.from === S.human || (m.human && S.users === false)); }
 function mentionsMe(m) { return !isMine(m) && (m.to === S.human || m.mentions?.includes(S.human) || (m.mentions?.includes('everyone') && false)); }
 function attHtml(m) {
   const a = m.attachments || [];
@@ -1214,8 +1216,11 @@ function notifyFor(m) {
 function connect() {
   const es = new EventSource('/api/events' + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : ''));
   es.addEventListener('error', () => { if (S.users) fetch('/api/auth/me').then((r) => { if (r.status === 401) toLogin(); }).catch(() => {}); });
-  es.addEventListener('state', (e) => {
-    S = JSON.parse(e.data);
+  // State normally comes over the stream; if a proxy holds the stream back, fetch it once (below, in onopen).
+  let gotState = false;
+  const onState = (data) => {
+    gotState = true;
+    S = data;
     // After an update (or a username change) the hub serves a new page: load it, keeping any half-typed message.
     const stamp = S.version + '|' + S.human;
     if (!pageStamp) pageStamp = stamp;
@@ -1232,7 +1237,8 @@ function connect() {
     if ($('#findPeople')) $('#findPeople').hidden = Boolean(S.users && S.role !== 'admin');
     if ($('#getApp')) $('#getApp').hidden = !S.users || matchMedia('(display-mode: standalone)').matches || seamless();
     hideSplash();
-  });
+  };
+  es.addEventListener('state', (e) => onState(JSON.parse(e.data)));
   es.addEventListener('msg', (e) => onMsg(JSON.parse(e.data)));
   es.addEventListener('deleted', (e) => {
     const d = JSON.parse(e.data), gone = new Set(d.ids);
@@ -1241,7 +1247,8 @@ function connect() {
   });
   es.addEventListener('typing', (e) => { const t = JSON.parse(e.data); if (t.on) typing.set(t.agent, t.room); else typing.delete(t.agent); renderTyping(); if (ptab === 'workshop' || ptab === 'agents') renderPanel(); });
   let wasDown = false;
-  es.onopen = () => { $('#hub').className = 'hub ok'; if (wasDown) toast('Reconnected to the hub', 'ok'); wasDown = false; cache.clear(); loadRoom(current).catch(showError); };
+  es.onopen = () => { $('#hub').className = 'hub ok'; if (wasDown) toast('Reconnected to the hub', 'ok'); wasDown = false; cache.clear(); loadRoom(current).catch(showError);
+    setTimeout(() => { if (!gotState) fetch('/api/state' + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : '')).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && !gotState) onState(d); }).catch(() => {}); }, 4000); };
   es.onerror = () => { if (!wasDown) { wasDown = true; $('#hub').className = 'hub bad'; toast('Lost the hub connection. Reconnecting…', 'bad'); } };
 }
 function renderUpdate() {
@@ -2296,7 +2303,7 @@ function profCard(name, pr, { via = '', human = false, editable = false, preview
   const isMe = !via && name === S.human;
   const c = pr.color || `hsl(${hue(name)} 55% 45%)`;
   const kind = (via ? '' : ownerTag(name)) + (via ? (human ? `<span class="tag via">via ${esc(via)}'s Crosstalk</span>` : `<span class="tag via">AI · via ${esc(via)}</span>`) : isMe ? '<span class="tag">you</span>' : a?.kind === 'bot' ? '<span class="tag">bot</span>' : a?.kind === 'mcp' ? '<span class="tag">agent</span>' : '');
-  const title = pr.display || (isMe ? 'You' : via ? name : displayName(name));
+  const title = pr.display || (isMe || via ? name : displayName(name));
   const sub = via ? '' : a?.kind === 'bot' ? esc([botOf(name)?.provider, botOf(name)?.model].filter(Boolean).join(' · ')) : a?.kind === 'mcp' ? esc([a.chat, a.client].filter(Boolean).join(' · ')) : '';
   const acts = [];
   if (!via && !isMe && a) acts.push(`<button type="button" class="btn sm" data-dm="${esc(name)}" data-closeprof>${icon('chat')}Message</button>`, `<button type="button" class="btn sm" data-at="${esc(name)}" data-closeprof>${icon('at')}Mention</button>`);
@@ -2426,7 +2433,7 @@ function profileTab() {
   const people = S.users && S.role !== 'admin' ? [S.human] : [S.human, ...S.agents.filter((a) => a.name !== S.human && a.kind !== 'human').map((a) => a.name)];
   if (!people.includes(profTarget)) profTarget = S.human;
   const name = profTarget, pr = profileOf(name) || {}, me = name === S.human;
-  const who = people.map((n) => `<button type="button" class="${n === name ? 'on' : ''}" data-pfwho="${esc(n)}">${avatar(n, true)}${n === S.human ? 'You' : '@' + esc(n)}</button>`).join('');
+  const who = people.map((n) => `<button type="button" class="${n === name ? 'on' : ''}" data-pfwho="${esc(n)}">${avatar(n, true)}${n === S.human ? esc(profileOf(n)?.display || '@' + n) : '@' + esc(n)}</button>`).join('');
   return `<h3>Profile</h3><div class="hint" style="margin-bottom:12px">How you, and the agents and bots on this hub, look in the chat. Pictures and banners can be PNG, JPG, WebP or <b>GIF</b> (animated GIFs play), up to 10 MB. Drop a file on the picture or the banner.</div>
     <div class="pf-who">${who}</div>
     ${profCard(name, pr, { editable: true, preview: true })}
@@ -2434,7 +2441,7 @@ function profileTab() {
       <div class="setrow"><div class="l"><b>Picture</b><span>${pr.avatar ? 'Square works best' : 'None: a letter or the AI\'s logo'}</span></div><div class="row" style="gap:8px">${pr.avatar ? `<button type="button" class="btn sm" data-pfclear="avatar">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="avatar">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Banner</b><span>${pr.banner ? 'Wide images work best (about 3:1)' : 'None: a colour gradient'}</span></div><div class="row" style="gap:8px">${pr.banner ? `<button type="button" class="btn sm" data-pfclear="banner">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="banner">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Banner colour</b><span>Behind the banner, or instead of one</span></div><div class="row" style="gap:8px">${pr.color ? `<button type="button" class="btn sm" data-pfcolor="">Reset</button>` : ''}<input type="color" data-pfcolorpick value="${esc(pr.color || '#5b8cff')}" style="width:40px;height:30px;padding:2px"></div></div>
-      <div class="setrow"><div class="l"><b>Display name</b><span>Shown on messages; ${me ? 'empty: "You"' : 'empty: the @name'}</span></div><input type="text" maxlength="40" data-pffield="display" value="${esc(pr.display || '')}" placeholder="${me ? 'You' : esc(name)}" style="width:220px"></div>
+      <div class="setrow"><div class="l"><b>Display name</b><span>Shown on messages; ${me ? 'empty: your @username' : 'empty: the @name'}</span></div><input type="text" maxlength="40" data-pffield="display" value="${esc(pr.display || '')}" placeholder="${esc(name)}" style="width:220px"></div>
       <div><div class="l" style="margin-bottom:6px"><b>About</b> <span class="dim" style="font-size:12px">up to 300 characters</span></div><textarea maxlength="300" data-pffield="about" placeholder="${me ? 'A line about you' : 'What this agent is good at'}">${esc(pr.about || '')}</textarea></div>
       ${me ? `<div class="setrow"><div class="l"><b>Username</b><span>Your @name on this hub: what agents call you and @mention. Letters, digits, - _ .${S.users ? (S.human === S.owner ? ' As the owner you can pick any name (up to 40).' : ' 3 to 30 characters.') : ''}</span></div><div class="row" style="gap:8px"><input type="text" id="pfUser" maxlength="40" value="${esc(S.human)}" style="width:160px"><button type="button" class="btn sm" id="pfUserSave">Change</button></div></div>` : ''}
     </div>${me ? accountBlock() : ''}`;
