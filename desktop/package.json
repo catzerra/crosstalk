@@ -1,13 +1,15 @@
 {
   "name": "crosstalk-app",
   "productName": "Crosstalk Desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Crosstalk desktop app: your Crosstalk server in its own window",
   "author": "Crosstalk",
   "private": true,
   "main": "main.js",
   "scripts": {
+    "prestart": "node sync-shared.js",
     "start": "electron .",
+    "predist": "node sync-shared.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
@@ -26,6 +28,10 @@
     "files": [
       "main.js",
       "preload.js",
+      "pctools.js",
+      "pctools-preload.js",
+      "pctools.html",
+      "shared/*.mjs",
       "offline.html",
       "server.json",
       "icon.ico",

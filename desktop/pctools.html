@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>PC tools · Crosstalk</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0d2a; --card: #141838; --line: #262c5a; --text: #dfe4ff; --dim: #9aa3d0; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --accent: #7c8cff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); padding: 20px 22px 28px; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .dim { color: var(--dim); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .grow { flex: 1; min-width: 0; }
+  .status { margin: 14px 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--dim); flex: none; }
+  .dot.online { background: var(--ok); } .dot.connecting, .dot.idle { background: var(--warn); } .dot.unreachable, .dot.signed-out, .dot.error { background: var(--bad); }
+  .switch { width: 46px; height: 26px; border-radius: 13px; background: #39406e; position: relative; cursor: pointer; border: none; flex: none; }
+  .switch::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch.on { background: var(--accent); } .switch.on::after { left: 23px; }
+  .conn { padding: 9px 0; border-top: 1px solid var(--line); }
+  .conn:first-child { border-top: none; }
+  .conn label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .conn input { margin-top: 3px; width: 16px; height: 16px; }
+  .small { font-size: 12px; }
+  .mono { font-family: Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+  .err { color: var(--bad); }
+  .okc { color: var(--ok); }
+  .warn { background: #2a2140; border: 1px solid #4b3a6b; border-radius: 10px; padding: 10px 12px; margin-top: 14px; font-size: 13px; }
+  button.link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  td { padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+</style>
+</head>
+<body>
+  <h1>PC tools</h1>
+  <div class="dim">Let <b>your own</b> Claude Code agents on <span id="server"></span> use programs on this PC (<span id="pc"></span>). Nobody else's agent can.</div>
+
+  <div class="card status row">
+    <span class="dot" id="dot"></span>
+    <div class="grow"><b id="stateText">Off</b><div class="dim small" id="stateMore"></div></div>
+    <button class="switch" id="share" title="Share PC tools"></button>
+  </div>
+
+  <h2>Connectors to share</h2>
+  <div class="dim small" style="margin-bottom:8px">Only the ticked ones run, and only when one of your agents calls them. <button class="link" id="refresh">Look again</button></div>
+  <div class="card" id="list"><span class="dim">Looking…</span></div>
+
+  <div class="warn">Your agents act on the real programs: Blender's Python, Roblox Studio's Luau and your notes. Share only what you'd let your agent touch, and turn sharing off when you don't need it. The Crosstalk server passes the calls along, so share only with a server you trust.</div>
+
+  <h2>Recent calls</h2>
+  <div class="card" id="log"><span class="dim">None yet.</span></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STATES = {
+  off: ['Off', 'Your agents on the server cannot reach this PC.'],
+  connecting: ['Connecting…', 'Starting the shared connectors.'],
+  online: ['Sharing', 'Your agents can use the ticked connectors while this app is open.'],
+  idle: ['Nothing shared', ''],
+  'signed-out': ['Not logged in', ''],
+  unreachable: ['Server unreachable', ''],
+  error: ['Error', ''],
+};
+let V = null;
+async function load(refresh) {
+  V = await window.pcTools.get(refresh);
+  render();
+}
+function render() {
+  $('server').textContent = new URL(V.server).host;
+  $('pc').textContent = V.pc;
+  const [title, more] = STATES[V.state] || [V.state, ''];
+  $('dot').className = 'dot ' + V.state;
+  $('stateText').textContent = title + (V.state === 'online' && V.you ? ` as @${V.you}` : '');
+  $('stateMore').textContent = V.error || more;
+  $('share').classList.toggle('on', V.share);
+  $('list').innerHTML = V.connectors.length
+    ? V.connectors.map((c) => `<div class="conn"><label><input type="checkbox" data-name="${esc(c.name)}" ${c.shared ? 'checked' : ''}><div class="grow"><b>${esc(c.name)}</b> <span class="dim small">${esc(c.source)}</span>${
+        c.shared && c.tools != null ? ` <span class="small ${c.error ? 'err' : 'okc'}">${c.error ? 'failed: ' + esc(c.error) : c.tools + ' tools'}</span>` : ''
+      }<div class="mono dim">${esc(c.target)}</div></div></label></div>`).join('')
+    : '<span class="dim">No connectors found. Add them in Claude Code (claude mcp add …) or Claude Desktop, then press Look again.</span>';
+  $('log').innerHTML = V.log.length
+    ? `<table>${V.log.map((e) => `<tr><td class="dim">${new Date(e.at).toLocaleTimeString()}</td><td>@${esc(e.bot)}</td><td>${esc(e.connector)} · ${esc(e.tool)}</td><td class="${e.status === 'error' ? 'err' : e.status === 'ok' ? 'okc' : 'dim'}">${esc(e.status)}${e.ms != null ? ' · ' + (e.ms / 1000).toFixed(1) + ' s' : ''}${e.error ? '<div class="small">' + esc(e.error) + '</div>' : ''}</td></tr>`).join('')}</table>`
+    : '<span class="dim">None yet.</span>';
+}
+$('share').onclick = async () => { await window.pcTools.setShare(!V.share); load(); };
+$('refresh').onclick = () => load(true);
+$('list').addEventListener('change', async () => {
+  const names = [...document.querySelectorAll('#list input:checked')].map((i) => i.dataset.name);
+  await window.pcTools.setConnectors(names);
+  load();
+});
+window.pcTools.onUpdate(() => load());
+load(true);
+</script>
+</body>
+</html>

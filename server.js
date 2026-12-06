@@ -20,6 +20,7 @@ import { ghApi, githubToken } from './lib/github.js';
 import { Users } from './lib/users.js';
 import { UserBots, KINDS as BOT_KINDS } from './lib/userbots.js';
 import { SignIns } from './lib/signin.js';
+import { PcLink } from './lib/pclink.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
@@ -131,6 +132,10 @@ const connectorInfo = () => ({
 await bots.init();
 // Hubs with accounts: each person's own AI agents (their API keys), and who owns which agent.
 const userBots = USERS_MODE ? new UserBots(DATA, bots) : null;
+// PC tools: a person's own Claude Code agents can use the connectors on that person's PC while Crosstalk
+// Desktop is open there and sharing them (lib/pclink.js, desktop/pctools.js).
+const pcLink = USERS_MODE ? new PcLink({ dataDir: DATA, version: pkg.version, onChange: () => broadcastState() }) : null;
+bots.pclink = pcLink;
 // An agent that belongs to one person: a bot they added, or an agent that joined with their agent key.
 const agentOwner = (n) => userBots?.ownerOf(n) ?? users?.agentOwner(n) ?? null;
 // Agents a person must not see: everyone else's own agents.
@@ -139,7 +144,7 @@ const hiddenFrom = (viewerName) => {
   if (!USERS_MODE) return out;
   for (const a of store.listAgents()) {
     const o = a.kind === 'human' ? null : agentOwner(a.name);
-    if (o && o !== viewerName) out.add(a.name);
+    if (o && o !== viewerName && !userBots?.sharedWith(a.name).includes(viewerName)) out.add(a.name);
   }
   return out;
 };
@@ -190,12 +195,16 @@ const snapshot = (viewer = null) => {
   if (USERS_MODE && viewer) {
     // Everyone sees only their own AI agents (plus the hub's shared ones), admins and the owner included.
     const hide = hiddenFrom(viewer.name);
-    out.agents = base.agents.filter((a) => !hide.has(a.name)).map((a) => (agentOwner(a.name) === viewer.name ? { ...a, mine: true } : a));
+    out.agents = base.agents.filter((a) => !hide.has(a.name)).map((a) => {
+      const o = a.kind === 'human' ? null : agentOwner(a.name);
+      return o === viewer.name ? { ...a, mine: true } : o ? { ...a, sharedBy: o } : a;
+    });
     out.bots = base.bots.filter((b) => !hide.has(b.name));
     out.mybots = userBots.list(viewer.name);
     out.botKinds = Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, { label: v.label, model: v.model, keyHint: v.keyHint, custom: Boolean(v.custom), cli: Boolean(v.cli), risky: Boolean(v.risky) }]));
     out.botSettings = userBots.settings;
     out.mysignins = accounts.info(viewer.name);
+    out.mypc = pcLink.status(viewer.name);
   }
   if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
   // Members: only what's in conversations they can see, and none of the hub's admin details
@@ -627,10 +636,54 @@ const ADMIN_ONLY = new Set([
   '/api/people',
 ]);
 
+// ---------- PC tools: Crosstalk Desktop offers its PC's connectors to its person's own agents ----------
+// Only a logged-in person (session cookie) can register a PC, and only for themself.
+async function handlePc(req, res, url, me) {
+  if (!USERS_MODE) throw httpError(400, 'PC tools need a hub with accounts');
+  if (me.via !== 'session') throw httpError(403, 'Log in to use PC tools');
+  const p = url.pathname;
+  const fail = (e) => {
+    throw e.status ? e : httpError(400, e.message);
+  };
+  if (req.method === 'GET' && p === '/api/pc/status') return send(res, 200, pcLink.status(me.name));
+  if (req.method === 'GET' && p === '/api/pc/poll') {
+    const device = String(url.searchParams.get('device') ?? '');
+    let calls;
+    try {
+      const waiting = pcLink.poll(me.name, device);
+      res.on('close', () => {
+        if (!res.writableFinished) pcLink.cancelPoll(me.name, device);
+      });
+      calls = await waiting;
+      // The PC hung up while calls were on their way: they wait for its next poll.
+      if (res.destroyed && calls.length) return pcLink.requeue(me.name, device, calls);
+    } catch (e) {
+      fail(e);
+    }
+    return send(res, 200, { calls });
+  }
+  if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 32 * 1024 * 1024)) || '{}');
+  } catch (e) {
+    throw e.status ? e : httpError(400, 'Body must be JSON');
+  }
+  try {
+    if (p === '/api/pc/hello') return send(res, 200, { ...pcLink.hello(me.name, body), you: me.name });
+    if (p === '/api/pc/result') return send(res, 200, pcLink.result(me.name, body.device, body));
+    if (p === '/api/pc/bye') return send(res, 200, pcLink.bye(me.name, body.device));
+  } catch (e) {
+    fail(e);
+  }
+  throw httpError(404, 'Not found');
+}
+
 async function handleApi(req, res, url, me) {
   const p = url.pathname;
   if (USERS_MODE && me.role !== 'admin' && (p.startsWith('/api/admin/') || ADMIN_ONLY.has(p))) throw httpError(403, 'Only an admin can do that');
   if (p.startsWith('/api/admin/')) return handleAdmin(req, res, url, me);
+  if (p.startsWith('/api/pc/')) return handlePc(req, res, url, me);
   const ME = me.name;
   if (req.method === 'GET') {
     if (p === '/api/state') return send(res, 200, snapshot(me));
@@ -859,6 +912,16 @@ async function handleApi(req, res, url, me) {
         broadcastState();
         return send(res, 200, { ok: true });
       }
+      if (body.action === 'share') {
+        const name = cleanName(body.name);
+        const e = userBots.list(ME).find((b) => b.name === name);
+        if (!e) throw httpError(400, `You have no AI agent named @${name}`);
+        // Codex can read files on the server: members get it only when the owner allows Codex for members.
+        if (BOT_KINDS[e.kind]?.risky && !userBots.settings.memberCodex && (body.people ?? []).length) throw httpError(400, 'Codex agents can be shared only when the hub owner lets members add Codex agents');
+        const shared = try400(() => userBots.share(ME, name, body.people, (n) => n === HUMAN || users.has(n)));
+        broadcastState();
+        return send(res, 200, { ok: true, shared });
+      }
       if (body.action === 'settings') {
         if (!isOwner) throw httpError(403, 'Only the hub owner can change that');
         const r = userBots.setSettings({ memberCodex: body.memberCodex === true });
@@ -887,6 +950,7 @@ async function handleApi(req, res, url, me) {
         if (why) throw httpError(400, why);
         try400(() => users.rename(ME, next));
         userBots?.renameOwner(ME, next);
+        pcLink?.renameOwner(ME);
         accounts.renameOwner(ME, next);
         store.renameProfile(ME, next);
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
@@ -905,6 +969,7 @@ async function handleApi(req, res, url, me) {
       store.renameProfile(HUMAN, next);
       if (USERS_MODE && users.has(HUMAN)) users.rename(HUMAN, next, { owner: true });
       userBots?.renameOwner(HUMAN, next);
+      pcLink?.renameOwner(HUMAN);
       accounts.renameOwner(HUMAN, next);
       if (store.agents.get(HUMAN)?.kind === 'human') store.forgetAgent(HUMAN, { force: true });
       // On a server the service manager starts the hub again; the tray app does it on a PC.
@@ -1030,6 +1095,7 @@ async function handleAdminUsers(req, res, p, me) {
         if (why) throw httpError(400, why);
         try400(() => users.rename(who, next, { owner: isOwner }));
         userBots?.renameOwner(who, next);
+        pcLink?.renameOwner(who);
         accounts.renameOwner(who, next);
         store.renameProfile(who, next);
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
@@ -1091,6 +1157,7 @@ async function handleAdminUsers(req, res, p, me) {
       if (who === HUMAN) throw httpError(400, 'The owner account cannot be removed');
       try400(() => users.remove(who));
       userBots?.removeOwner(who);
+      pcLink?.removeOwner(who);
       accounts.removeOwner(who);
       if (store.agents.get(who)?.kind === 'human') store.forgetAgent(who, { force: true });
       for (const c of clients) if (c.viewer?.name === who) c.end();

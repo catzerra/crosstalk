@@ -10,10 +10,14 @@
 //
 // On a PC that also has a full Crosstalk install (a local hub for your own bots), the app starts
 // that install's tray quietly in the background, so the hub keeps running.
-const { app, BrowserWindow, Tray, Menu, shell, nativeTheme, session, dialog, nativeImage } = require('electron');
+//
+// PC tools (tray → PC tools, off by default): your own Claude Code agents on the server can use the
+// connectors on this PC (Blender, Roblox Studio, Astralis, ...) while the app is open. See pctools.js.
+const { app, BrowserWindow, Tray, Menu, shell, nativeTheme, session, dialog, nativeImage, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
+const { PcTools } = require('./pctools.js');
 
 const APP_ID = 'tech.kiet.crosstalk.desktop';
 const DEFAULT_SERVER = 'https://crosstalk.kiet.tech';
@@ -194,6 +198,58 @@ if (!app.requestSingleInstanceLock()) {
     }
   }
 
+  // ---------- PC tools ----------
+  let pcTools = null;
+  let pcWin = null;
+  const PC_STATE = { off: 'off', connecting: 'connecting…', online: 'sharing', idle: 'nothing picked', 'signed-out': 'log in first', unreachable: 'server unreachable', error: 'error' };
+  function openPcTools() {
+    if (pcWin && !pcWin.isDestroyed()) {
+      if (pcWin.isMinimized()) pcWin.restore();
+      pcWin.show();
+      pcWin.focus();
+      return;
+    }
+    pcWin = new BrowserWindow({
+      width: 720,
+      height: 760,
+      minWidth: 520,
+      minHeight: 420,
+      title: 'PC tools · Crosstalk',
+      icon,
+      backgroundColor: '#0b0d2a',
+      autoHideMenuBar: true,
+      webPreferences: { preload: path.join(__dirname, 'pctools-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    });
+    pcWin.setMenuBarVisibility(false);
+    pcWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    pcWin.webContents.on('will-navigate', (e) => e.preventDefault());
+    pcWin.on('closed', () => (pcWin = null));
+    pcWin.loadFile(path.join(__dirname, 'pctools.html'));
+  }
+  function pcUpdated() {
+    if (pcWin && !pcWin.isDestroyed()) pcWin.webContents.send('pctools:update');
+    if (tray) {
+      tray.setToolTip(`Crosstalk · ${SERVER_HOST}${pcTools?.settings.share ? ' · PC tools: ' + (PC_STATE[pcTools.state] ?? pcTools.state) : ''}`);
+      tray.setContextMenu(buildMenu());
+    }
+  }
+  // Only the PC tools window may change PC tools; the server's page can only open that window.
+  const fromPcWin = (e) => pcWin && !pcWin.isDestroyed() && e.sender === pcWin.webContents;
+  ipcMain.handle('pctools:get', async (e, refresh) => (fromPcWin(e) ? pcTools.view(refresh) : null));
+  ipcMain.handle('pctools:share', async (e, on) => {
+    if (fromPcWin(e)) await pcTools.setShare(on);
+  });
+  ipcMain.handle('pctools:connectors', async (e, names) => {
+    if (fromPcWin(e)) await pcTools.setConnectors(names);
+  });
+  ipcMain.on('pctools:open', (e) => {
+    try {
+      if (allowedOrigin(new URL(e.senderFrame?.url ?? ''))) openPcTools();
+    } catch {
+      /* not from a Crosstalk page */
+    }
+  });
+
   // ---------- tray ----------
   function autoStart() {
     return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
@@ -214,6 +270,13 @@ if (!app.requestSingleInstanceLock()) {
         { label: 'PC hub admin panel', click: () => openWindow(new URL(`http://127.0.0.1:${port}/admin`)) },
       );
     }
+    const pcOn = Boolean(pcTools?.settings.share);
+    items.push(
+      { type: 'separator' },
+      { label: pcOn ? `PC tools: ${PC_STATE[pcTools.state] ?? pcTools.state}` : 'PC tools: off', enabled: false },
+      { label: 'Share PC tools with my agents', type: 'checkbox', checked: pcOn, click: (mi) => pcTools?.setShare(mi.checked) },
+      { label: 'PC tools…', click: openPcTools },
+    );
     items.push(
       { type: 'separator' },
       {
@@ -240,10 +303,17 @@ if (!app.requestSingleInstanceLock()) {
     else showMain();
   });
 
-  app.on('before-quit', () => {
+  let pcStopped = false;
+  app.on('before-quit', (e) => {
     quitting = true;
     const w = mainWindow();
     if (w) saveBounds(w);
+    // Tell the server this PC is going away (at most 3 s), so it shows as offline at once.
+    if (pcTools && pcTools.state !== 'off' && !pcStopped) {
+      e.preventDefault();
+      pcStopped = true;
+      Promise.race([pcTools.stop(), new Promise((r) => setTimeout(r, 3000))]).finally(() => app.quit());
+    }
   });
 
   app.on('window-all-closed', () => {
@@ -266,6 +336,16 @@ if (!app.requestSingleInstanceLock()) {
       // Ask where to save, like a browser would.
       item.setSaveDialogOptions({ title: 'Save file' });
     });
+
+    pcTools = new PcTools({
+      server: SERVER,
+      userData: app.getPath('userData'),
+      session: session.fromPartition('persist:crosstalk'),
+      version: app.getVersion(),
+      localDataDir: path.join(localInstall, 'data'),
+      onUpdate: pcUpdated,
+    });
+    if (pcTools.settings.share) pcTools.start();
 
     tray = new Tray(icon);
     tray.setToolTip(`Crosstalk · ${SERVER_HOST}`);

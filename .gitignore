@@ -6,3 +6,4 @@ agents.json
 app/*.old
 app/*.new
 dist/
+desktop/shared/

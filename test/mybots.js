@@ -122,6 +122,29 @@ try {
   assert.notEqual((await owner.req('/api/plan', { room: 'general', goal: 'x', lead: 'helper-bob' })).status, 200);
   ok("it can't lead a plan");
 
+  // Bob shares it with Carol: she sees it and talks to it in her own DM with it; nobody else does.
+  assert.equal((await bob.req('/api/mybots', { action: 'share', name: 'helper-bob', people: ['zed'] })).status, 400);
+  assert.equal((await carol.req('/api/mybots', { action: 'share', name: 'helper-bob', people: ['carol'] })).status, 400, "only the owner shares");
+  const shr = await bob.req('/api/mybots', { action: 'share', name: 'helper-bob', people: ['@carol', 'bob'] });
+  assert.equal(shr.status, 200, shr.text);
+  assert.deepEqual(shr.data.shared, ['carol']);
+  assert.deepEqual((await bob.req('/api/state')).data.mybots.find((b) => b.name === 'helper-bob').shared, ['carol']);
+  const seen = (await carol.req('/api/state')).data.agents.find((a) => a.name === 'helper-bob');
+  assert.equal(seen?.sharedBy, 'bob');
+  assert.ok(!JSON.stringify((await carol.req('/api/state')).data).includes(SECRET));
+  assert.ok(!(await owner.req('/api/state')).data.agents.some((a) => a.name === 'helper-bob'), 'not shared with the owner');
+  const cdm = 'dm:carol+helper-bob';
+  assert.equal((await carol.req('/api/messages', { room: cdm, text: 'hi from carol' })).status, 200);
+  await until(async () => (await carol.req('/api/messages?room=' + encodeURIComponent(cdm))).data.some((m) => m.from === 'helper-bob'));
+  const bobPeek = await bob.req('/api/messages?room=' + encodeURIComponent(cdm));
+  assert.ok(bobPeek.status !== 200 || !bobPeek.data.length, "the owner doesn't read Carol's chats");
+  assert.equal((await owner.req('/api/messages', { room: 'dm:owner+helper-bob', text: 'me too' })).status, 403);
+  // Unshare: gone for Carol again.
+  assert.equal((await bob.req('/api/mybots', { action: 'share', name: 'helper-bob', people: [] })).status, 200);
+  assert.ok(!(await carol.req('/api/state')).data.agents.some((a) => a.name === 'helper-bob'));
+  assert.equal((await carol.req('/api/messages', { room: cdm, text: 'still there?' })).status, 403);
+  ok('owners share their agents with chosen people, who use them in their own DM; unsharing ends it');
+
   // The key is stored encrypted.
   const stored = fs.readFileSync(path.join(tmp, 'data', 'userbots.json'), 'utf8');
   assert.ok(stored.includes('helper-bob') && !stored.includes(SECRET));
@@ -200,6 +223,34 @@ try {
   const names = (await owner.req('/api/state')).data.agents.map((a) => a.name);
   assert.ok(names.includes('carola') && !names.includes('carol'), names.join(','));
   ok('a renamed person has one card, under the new name');
+
+  // Directly on Bots: a shared person's turn runs without the owner's PC tools (lib/pclink.js), and the
+  // share list comes back when the hub starts the agent again.
+  {
+    const { Store } = await import('../lib/store.js');
+    const { Bots } = await import('../lib/bots.js');
+    fs.mkdirSync(path.join(tmp, 'unit'), { recursive: true });
+    const store = new Store(path.join(tmp, 'unit'));
+    const unit = new Bots(store, { bots: [] });
+    const asked = { brief: [], cc: [] };
+    unit.pclink = {
+      brief: (b) => (asked.brief.push(b.guest ?? 'owner'), 'PC tools: blender'),
+      claudeCode: async (b) => (asked.cc.push(b.guest ?? 'owner'), null),
+    };
+    await unit.addPrivate({ name: 'cc-alice', owner: 'alice', provider: 'claude-code', apiKey: 'k', home: path.join(tmp, 'unit', 'alice'), shared: ['dave'] });
+    const b = unit.bots.get('cc-alice');
+    assert.deepEqual(b.shared, ['dave'], 'shared list survives a restart');
+    b.exe = path.join(tmp, 'no-such-claude'); // the call fails after the tools are picked; that is enough here
+    b.status = 'ready';
+    await unit.respond(b, 'dm:alice+cc-alice').catch(() => {});
+    await unit.respond(b, 'dm:cc-alice+dave').catch(() => {});
+    assert.deepEqual(asked.cc, ['owner'], "PC tools only on the owner's turn");
+    assert.deepEqual(asked.brief, ['owner']);
+    assert.equal(b.guest, undefined, 'the guest view never writes to the agent');
+    await sleep(300);
+    store.saveNow();
+  }
+  ok("a shared person's turn never gets the owner's PC tools; shares survive a restart");
 
   console.log(`mybots: all ${passed} checks passed`);
 } catch (e) {
