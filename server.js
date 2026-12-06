@@ -19,6 +19,7 @@ import { Sync } from './lib/sync.js';
 import { ghApi, githubToken } from './lib/github.js';
 import { Users } from './lib/users.js';
 import { UserBots, KINDS as BOT_KINDS } from './lib/userbots.js';
+import { SignIns } from './lib/signin.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
@@ -96,7 +97,14 @@ if (users) for (const n of users.names()) if (n !== HUMAN) store.touchAgent(n, {
 // People, including the names of removed or renamed accounts (their DMs stay private).
 const isPerson = (n) => n === HUMAN || Boolean(users?.has(n) || users?.isRetired(n));
 const bots = new Bots(store, config);
-const accounts = new Accounts(DATA);
+// On a server everything outside data/ is replaced on each deploy, so sign-in folders live in data/.
+const accounts = new Accounts(
+  DATA,
+  USERS_MODE
+    ? { baseDir: path.join(DATA, 'signins'), home: { codex: path.join(DATA, 'signins', 'codex-main'), claude: path.join(DATA, 'signins', 'claude-main') }, personDir: (owner) => path.join(DATA, 'userbots', owner, 'signins') }
+    : {},
+);
+const signIns = new SignIns(accounts);
 bots.accounts = accounts;
 const connectors = new Connectors(DATA);
 bots.connectors = connectors;
@@ -187,6 +195,7 @@ const snapshot = (viewer = null) => {
     out.mybots = userBots.list(viewer.name);
     out.botKinds = Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, { label: v.label, model: v.model, keyHint: v.keyHint, custom: Boolean(v.custom), cli: Boolean(v.cli), risky: Boolean(v.risky) }]));
     out.botSettings = userBots.settings;
+    out.mysignins = accounts.info(viewer.name);
   }
   if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
   // Members: only what's in conversations they can see, and none of the hub's admin details
@@ -199,7 +208,7 @@ const snapshot = (viewer = null) => {
     workshops: base.workshops.filter(see),
     workshopInfo: base.workshopInfo.filter((w) => see(w.room)),
     agents: out.agents.map((a) => ({ ...a, workspace: '', rooms: (a.rooms ?? []).filter(see) })),
-    accounts: { ...base.accounts, codex: [] },
+    accounts: { ...base.accounts, codex: [], claude: [] },
     shares: [],
     people: { configured: false },
     update: { status: base.update.status, current: base.update.current },
@@ -794,6 +803,47 @@ async function handleApi(req, res, url, me) {
         throw httpError(400, e.message);
       }
       return send(res, 200, { ok: true });
+    // ---------- sign in to ChatGPT / Claude accounts from the browser ----------
+    case '/api/signins': {
+      const isAdmin = me.role === 'admin';
+      const own = (id) => {
+        const a = accounts.get(String(id ?? ''));
+        if (!a) throw httpError(404, 'No such account');
+        if (a.owner ? a.owner !== ME : !isAdmin) throw httpError(403, 'That account is not yours');
+        return a;
+      };
+      const exe = async () => ({ codex: await bots.codexExe(), claude: await bots.claudeExe() });
+      switch (body.action) {
+        case 'add': {
+          if (!USERS_MODE) throw httpError(400, 'Use Settings → Accounts');
+          const a = try400(() => accounts.add({ provider: body.provider === 'claude' ? 'claude' : 'codex', label: body.label, owner: ME }));
+          return send(res, 200, { ok: true, id: a.id });
+        }
+        case 'remove': {
+          const a = own(body.id);
+          if (!a.owner) throw httpError(400, 'Remove the hub\'s accounts in Settings → Accounts');
+          try400(() => accounts.remove(a.id));
+          return send(res, 200, { ok: true });
+        }
+        case 'update': {
+          const a = own(body.id);
+          accounts.update(a.id, { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit });
+          return send(res, 200, { ok: true });
+        }
+        case 'start':
+          return send(res, 200, await signIns.start(own(body.id), await exe(), ME).catch((e) => { throw e.status ? e : httpError(400, e.message); }));
+        case 'code':
+          return send(res, 200, try400(() => signIns.submitCode(body.flow, ME, body.code)));
+        case 'status':
+          return send(res, 200, try400(() => signIns.view(signIns.get(body.flow, ME))));
+        case 'cancel':
+          try400(() => signIns.get(body.flow, ME));
+          signIns.cancel(String(body.flow));
+          return send(res, 200, { ok: true });
+        default:
+          throw httpError(400, 'Unknown action');
+      }
+    }
     // ---------- your own AI agents (hubs with accounts) ----------
     case '/api/mybots': {
       if (!USERS_MODE) throw httpError(400, 'Your own AI agents need a hub with accounts');
@@ -837,8 +887,10 @@ async function handleApi(req, res, url, me) {
         if (why) throw httpError(400, why);
         try400(() => users.rename(ME, next));
         userBots?.renameOwner(ME, next);
+        accounts.renameOwner(ME, next);
         store.renameProfile(ME, next);
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
+        store.forgetAgent(ME, { force: true }); // no leftover card under the old name
         broadcastState();
         return send(res, 200, { username: next, restart: false, reload: true });
       }
@@ -853,6 +905,8 @@ async function handleApi(req, res, url, me) {
       store.renameProfile(HUMAN, next);
       if (USERS_MODE && users.has(HUMAN)) users.rename(HUMAN, next, { owner: true });
       userBots?.renameOwner(HUMAN, next);
+      accounts.renameOwner(HUMAN, next);
+      if (store.agents.get(HUMAN)?.kind === 'human') store.forgetAgent(HUMAN, { force: true });
       // On a server the service manager starts the hub again; the tray app does it on a PC.
       const supervised = process.env.CROSSTALK_SUPERVISED === '1' || USERS_MODE;
       send(res, 200, { username: next, restart: supervised });
@@ -976,8 +1030,10 @@ async function handleAdminUsers(req, res, p, me) {
         if (why) throw httpError(400, why);
         try400(() => users.rename(who, next, { owner: isOwner }));
         userBots?.renameOwner(who, next);
+        accounts.renameOwner(who, next);
         store.renameProfile(who, next);
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
+        store.forgetAgent(who, { force: true }); // no leftover card under the old name
         for (const c of clients) if (c.viewer?.name === who) c.end(); // their page reloads with the new name
         broadcastState();
       }
@@ -1035,6 +1091,8 @@ async function handleAdminUsers(req, res, p, me) {
       if (who === HUMAN) throw httpError(400, 'The owner account cannot be removed');
       try400(() => users.remove(who));
       userBots?.removeOwner(who);
+      accounts.removeOwner(who);
+      if (store.agents.get(who)?.kind === 'human') store.forgetAgent(who, { force: true });
       for (const c of clients) if (c.viewer?.name === who) c.end();
       return send(res, 200, info());
   }
@@ -1213,21 +1271,16 @@ async function handleAdmin(req, res, url, me) {
       return send(res, 200, connectorInfo());
     // Extra ChatGPT accounts for the Codex bots (Settings → Accounts in the chat).
     case 'accounts/add': {
-      const a = accounts.add({ label: body.label, home: body.home });
-      if (body.login !== false) accounts.login(a.id, await bots.codexExe());
+      const a = tryOr400(() => accounts.add({ label: body.label, home: body.home, provider: body.provider === 'claude' ? 'claude' : 'codex' }));
       return send(res, 200, { ok: true, id: a.id });
     }
-    case 'accounts/login':
-      accounts.login(String(body.id ?? ''), await bots.codexExe());
-      return send(res, 200, { ok: true });
     case 'accounts/update':
-      if (!accounts.get(String(body.id ?? ''))) throw httpError(404, 'No such account');
+      if (!accounts.get(String(body.id ?? '')) || accounts.get(String(body.id)).owner) throw httpError(404, 'No such account');
       accounts.update(String(body.id ?? ''), { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit });
       return send(res, 200, { ok: true });
     case 'accounts/remove':
-      if (String(body.id) === 'main') throw httpError(400, 'ChatGPT 1 is your normal Codex sign-in; switch it off instead.');
-      if (!accounts.get(String(body.id ?? ''))) throw httpError(404, 'No such account');
-      accounts.remove(String(body.id ?? ''));
+      if (!accounts.get(String(body.id ?? '')) || accounts.get(String(body.id)).owner) throw httpError(404, 'No such account');
+      tryOr400(() => accounts.remove(String(body.id ?? '')));
       return send(res, 200, { ok: true });
     case 'accounts/strategy':
       accounts.setStrategy(String(body.strategy ?? ''));

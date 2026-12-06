@@ -8,8 +8,9 @@
 # data/, .env, node_modules, dist/ or .git. On the server it unpacks into a
 # staging folder, runs `npm ci --omit=dev` there, then swaps the app files in and
 # restarts the service. /opt/crosstalk/data and /opt/crosstalk/.env are never touched,
-# except data/downloads/CrosstalkSetup.exe: if dist/CrosstalkCloudSetup.exe exists
-# (node tools/build-cloud-setup.js), it becomes the website's "Download for Windows".
+# except data/downloads/CrosstalkSetup.exe: the website's "Download for Windows" is the
+# Crosstalk Desktop installer (dist/desktop/CrosstalkSetup.exe, cd desktop && npm run dist),
+# or else the small Edge-based one (dist/CrosstalkCloudSetup.exe). Uploaded only when it changed.
 #
 # Env: CROSSTALK_VPS (ssh host, default descent-vps).
 set -euo pipefail
@@ -18,7 +19,7 @@ HOST="${CROSSTALK_VPS:-descent-vps}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-EXCLUDES=(--exclude=./data --exclude=./.env --exclude=./node_modules --exclude=./dist
+EXCLUDES=(--exclude=./data --exclude=./.env --exclude=./node_modules --exclude=./desktop/node_modules --exclude=./dist
           --exclude=./.git --exclude='*.log' --exclude=./app/Crosstalk.exe.new)
 
 if [[ "${1:-}" == "--dry-run" ]]; then
@@ -56,13 +57,20 @@ else
 fi
 REMOTE
 
-# The website's "Download for Windows" (/download/windows): the small Crosstalk (cloud) desktop app, if built.
-SETUP="dist/CrosstalkCloudSetup.exe"
+# The website's "Download for Windows" (/download/windows): Crosstalk Desktop (Electron), else the small Edge-based app.
+SETUP="dist/desktop/CrosstalkSetup.exe"
+[[ -f "$SETUP" ]] || SETUP="dist/CrosstalkCloudSetup.exe"
 if [[ -f "$SETUP" ]]; then
-  echo "Uploading $SETUP for Download for Windows ..."
+  LOCAL_SUM=$(sha256sum "$SETUP" | cut -d' ' -f1)
+  REMOTE_SUM=$(ssh -o BatchMode=yes "$HOST" 'sha256sum /opt/crosstalk/data/downloads/CrosstalkSetup.exe 2>/dev/null | cut -d" " -f1' || true)
+fi
+if [[ -f "$SETUP" && "$LOCAL_SUM" == "$REMOTE_SUM" ]]; then
+  echo "Download for Windows is already $SETUP."
+elif [[ -f "$SETUP" ]]; then
+  echo "Uploading $SETUP for Download for Windows ($(du -h "$SETUP" | cut -f1)) ..."
   ssh -o BatchMode=yes "$HOST" 'set -e; D=/opt/crosstalk/data/downloads; install -d -m 700 -o crosstalk -g crosstalk "$D";
     cat > "$D/.setup.part"; chown crosstalk:crosstalk "$D/.setup.part"; mv "$D/.setup.part" "$D/CrosstalkSetup.exe"' < "$SETUP"
 else
-  echo "No $SETUP, so the Windows download stays as it was (build it with: node tools/build-cloud-setup.js)."
+  echo "No Windows installer in dist/, so the download stays as it was (build: cd desktop && npm run dist)."
 fi
 echo "Done. https://crosstalk.kiet.tech"

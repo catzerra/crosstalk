@@ -157,6 +157,50 @@ try {
   assert.ok(!fs.readFileSync(path.join(tmp, 'data', 'userbots.json'), 'utf8').includes('"helper-bob"'));
   ok('removing an agent deletes it and its key; only its owner can');
 
+  // Sign-ins: everyone adds their own Claude / ChatGPT accounts (several of each); only they see or use them.
+  const addSignIn = async (c, provider, label) => {
+    const r = await c.req('/api/signins', { action: 'add', provider, label });
+    assert.equal(r.status, 200, r.text);
+    return r.data.id;
+  };
+  const c1 = await addSignIn(bob, 'claude', 'Claude A');
+  const c2 = await addSignIn(bob, 'claude', 'Claude B');
+  const g1 = await addSignIn(bob, 'codex', 'ChatGPT A');
+  await addSignIn(bob, 'codex', 'ChatGPT B');
+  let bs = (await bob.req('/api/state')).data.mysignins;
+  assert.deepEqual(bs.claude.map((a) => a.label), ['Claude A', 'Claude B']);
+  assert.deepEqual(bs.codex.map((a) => a.label), ['ChatGPT A', 'ChatGPT B']);
+  assert.ok(bs.claude.every((a) => a.state === 'signin' && a.home === ''), 'not signed in yet; no folder paths shown');
+  const cs = (await carol.req('/api/state')).data;
+  assert.equal(cs.mysignins.claude.length + cs.mysignins.codex.length, 0);
+  assert.deepEqual(cs.accounts.claude, []);
+  for (const action of ['update', 'remove', 'start']) assert.equal((await carol.req('/api/signins', { action, id: c1, label: 'x' })).status, 403, action);
+  assert.equal((await carol.req('/api/signins', { action: 'status', flow: 'nope' })).status, 400);
+  assert.equal((await bob.req('/api/signins', { action: 'update', id: c2, label: 'Claude 2' })).status, 200);
+  assert.equal((await bob.req('/api/signins', { action: 'remove', id: g1 })).status, 200);
+  bs = (await bob.req('/api/state')).data.mysignins;
+  assert.deepEqual(bs.claude.map((a) => a.label), ['Claude A', 'Claude 2']);
+  assert.deepEqual(bs.codex.map((a) => a.label), ['ChatGPT B']);
+  // The hub's own accounts are the admins': members can't add or sign in to them, and don't see people's own.
+  assert.equal((await bob.req('/api/admin/accounts/add', { provider: 'claude', label: 'x' })).status, 403);
+  assert.equal((await bob.req('/api/signins', { action: 'start', id: 'claude-main' })).status, 403);
+  const ha = await owner.req('/api/admin/accounts/add', { provider: 'claude', label: 'Claude 2' });
+  assert.equal(ha.status, 200, ha.text);
+  const os_ = (await owner.req('/api/state')).data;
+  assert.deepEqual(os_.accounts.claude.map((a) => a.id), ['claude-main', ha.data.id]);
+  assert.ok(!os_.accounts.claude.some((a) => a.label === 'Claude A'));
+  assert.equal((await owner.req('/api/signins', { action: 'update', id: c1, label: 'mine now' })).status, 403, "admins can't touch people's sign-ins");
+  // A Claude Code agent of yours with no API key runs on your sign-ins.
+  const cc = await bob.req('/api/mybots', { action: 'add', kind: 'claude-code', name: 'cc' });
+  assert.equal(cc.status, 200, cc.text);
+  ok('everyone adds several Claude / ChatGPT sign-ins of their own; only they see, change or use them');
+
+  // Renaming a person leaves no second card under the old name.
+  assert.equal((await owner.req('/api/admin/users/rename', { username: 'carol', to: 'carola' })).status, 200);
+  const names = (await owner.req('/api/state')).data.agents.map((a) => a.name);
+  assert.ok(names.includes('carola') && !names.includes('carol'), names.join(','));
+  ok('a renamed person has one card, under the new name');
+
   console.log(`mybots: all ${passed} checks passed`);
 } catch (e) {
   console.error(e);

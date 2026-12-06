@@ -1226,7 +1226,7 @@ function connect() {
     const sig = JSON.stringify(S.profiles || {});
     const profsChanged = profSig && sig !== profSig;
     profSig = sig;
-    const bsig = JSON.stringify([S.mybots, S.botSettings]);
+    const bsig = JSON.stringify([S.mybots, S.botSettings, S.mysignins, (S.accounts?.codex || []).concat(S.accounts?.claude || []).map((a) => [a.id, a.label, a.state, a.enabled])]);
     const botsChanged = botSig !== null && bsig !== botSig;
     botSig = bsig;
     // After an update (or a username change) the hub serves a new page: load it, keeping any half-typed message.
@@ -1246,7 +1246,7 @@ function connect() {
       renderLog();
       if (!atBottom) l.scrollTop = l.scrollHeight - fromBottom; // keep your place if you were reading back
     }
-    if (botsChanged && $('#setDlg').open && setTab === 'agents') renderSettings();
+    if (botsChanged && $('#setDlg').open && (setTab === 'agents' || setTab === 'accounts')) renderSettings();
     if ($('#adminLink')) $('#adminLink').hidden = S.role ? S.role !== 'admin' : false;
     if ($('#findPeople')) $('#findPeople').hidden = Boolean(S.users && S.role !== 'admin');
     if ($('#getApp')) $('#getApp').hidden = !S.users || matchMedia('(display-mode: standalone)').matches || seamless();
@@ -1380,26 +1380,34 @@ function accountLine(a) {
 }
 function accountCards(list, max) {
   return list.map((a) => { const st = accountStatus(a); const tok = (a.today.input || 0) + (a.today.output || 0);
-    const act = a.state === 'signin' ? ['login', 'Opens a window to sign in to this ChatGPT account'] : a.state === 'limited' ? ['clear', 'Try this account again now'] : a.state === 'off' ? ['toggle', 'Switch this account back on'] : null;
+    const act = a.state === 'signin' ? ['login', 'Sign in to this account from the browser'] : a.state === 'limited' ? ['clear', 'Try this account again now'] : a.state === 'off' ? ['toggle', 'Switch this account back on'] : null;
     const pill = act ? `<button type="button" class="pill ${st[0]}" data-acctact="${act[0]}" data-id="${esc(a.id)}" title="${act[1]}">${st[2]}${esc(st[1])}</button>` : `<span class="pill ${st[0]}">${st[2]}${esc(st[1])}</span>`;
-    return `<div class="acard ${st[0] === 'off' ? 'off' : ''}" title="${esc(a.home)}${a.lastError ? '\nLast limit: ' + esc(a.lastError) : ''}"><div class="av sm p-codex">${icon('knot')}</div><div class="who"><span class="nm">${esc(a.label)}</span><span class="ux">${esc(accountLine(a))}</span><div class="umeter" style="margin-top:5px"><i style="width:${tok ? Math.max(4, tok / Math.max(max, 1) * 100) : 0}%"></i></div></div>${pill}</div>`; }).join('');
+    return `<div class="acard ${st[0] === 'off' ? 'off' : ''}" title="${esc(a.home)}${a.lastError ? '\nLast limit: ' + esc(a.lastError) : ''}"><div class="av sm ${a.provider === 'claude' ? 'p-claude' : 'p-codex'}">${icon(a.provider === 'claude' ? 'spark' : 'knot')}</div><div class="who"><span class="nm">${esc(a.label)}</span><span class="ux">${esc(accountLine(a))}</span><div class="umeter" style="margin-top:5px"><i style="width:${tok ? Math.max(4, tok / Math.max(max, 1) * 100) : 0}%"></i></div></div>${pill}</div>`; }).join('');
 }
 function accountsSummary() {
-  const list = S.accounts?.codex || [];
-  if (!list.length || !S.bots?.some?.((b) => b.provider === 'codex')) return '';
-  const max = Math.max(1, ...list.map((a) => (a.today.input || 0) + (a.today.output || 0)));
-  const ready = list.filter((a) => a.state === 'ready').length;
-  return `<div class="sec" style="margin-top:4px">ChatGPT accounts <span class="n">${ready} of ${list.length} ready · ${S.accounts.strategy === 'fill' ? 'fill in order' : 'balanced'}</span></div>${accountCards(list, max)}
-    <div style="display:flex;gap:8px;margin:10px 0 16px"><button class="btn sm soft" data-panelact="addacct">${icon('plus')}Add ChatGPT account</button><button class="btn sm" data-panelact="accts">${icon('sliders')}Manage</button></div>`;
+  const uses = { codex: 'codex', claude: 'claude-code' };
+  let h = '';
+  for (const p of ['codex', 'claude']) {
+    const list = S.accounts?.[p] || [];
+    if (!list.length || !S.bots?.some?.((b) => b.provider === uses[p])) continue;
+    const max = Math.max(1, ...list.map((a) => (a.today.input || 0) + (a.today.output || 0)));
+    const ready = list.filter((a) => a.state === 'ready').length;
+    h += `<div class="sec" style="margin-top:4px">${PROV_NAME[p]} accounts <span class="n">${ready} of ${list.length} ready · ${S.accounts.strategy === 'fill' ? 'fill in order' : 'balanced'}</span></div>${accountCards(list, max)}`;
+  }
+  return h ? h + `<div style="display:flex;gap:8px;margin:10px 0 16px"><button class="btn sm" data-panelact="accts">${icon('sliders')}Manage accounts</button></div>` : '';
 }
-async function accountAction(act, id, btn) {
-  const a = (S.accounts?.codex || []).find((x) => x.id === id);
+const PROV_NAME = { codex: 'ChatGPT', claude: 'Claude' };
+const hubAcct = (id) => [...(S.accounts?.codex || []), ...(S.accounts?.claude || [])].find((x) => x.id === id);
+const myAcct = (id) => [...(S.mysignins?.codex || []), ...(S.mysignins?.claude || [])].find((x) => x.id === id);
+async function acctPill(act, id, btn) {
+  const a = hubAcct(id) || myAcct(id), mine = !hubAcct(id);
   if (btn) btn.disabled = true;
   const done = () => { if (btn) btn.disabled = false; if ($('#setDlg').open) setTimeout(renderSettings, 250); };
   let p;
-  if (act === 'login') p = api('/api/admin/accounts/login', { id }).then(() => toast(`A sign-in window opened for ${a?.label || 'the account'}. Sign in there; this card turns Ready by itself.`, 'ok'));
-  else if (act === 'clear') p = api('/api/admin/accounts/update', { id, clearLimit: true }).then(() => toast(`${a?.label} will be tried again`, 'ok'));
-  else if (act === 'toggle') p = api('/api/admin/accounts/update', { id, enabled: !a?.enabled });
+  if (act === 'login') { done(); return signIn(id); }
+  const upd = (body) => (mine ? api('/api/signins', { action: 'update', id, ...body }) : api('/api/admin/accounts/update', { id, ...body }));
+  if (act === 'clear') p = upd({ clearLimit: true }).then(() => toast(`${a?.label} will be tried again`, 'ok'));
+  else if (act === 'toggle') p = upd({ enabled: !a?.enabled });
   else return done();
   p.catch(showError).finally(done);
 }
@@ -1407,13 +1415,97 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-acctact]');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
-  accountAction(b.dataset.acctact, b.dataset.id, b);
+  acctPill(b.dataset.acctact, b.dataset.id, b);
 }, true);
-async function addAccount() {
-  const v = await ask({ title: 'Add a ChatGPT account', text: 'Codex bots will share their work between your ChatGPT accounts and skip one that hits its usage limit until it resets.<br><br>A window opens where you sign in with <b>codex login</b> (use the other ChatGPT account in the browser). Sign-ins stay in their own folder on this PC; nothing is sent anywhere else.', fields: [{ label: 'Name', value: `ChatGPT ${(S.accounts?.codex?.length || 1) + 1}` }], ok: 'Add and sign in' });
+// Add a ChatGPT / Claude account. scope 'hub': the hub's own (admins, Settings → Accounts); 'mine': your own sign-ins.
+async function addAccount(provider = 'codex', scope = 'hub') {
+  const name = PROV_NAME[provider];
+  const list = (scope === 'hub' ? S.accounts : S.mysignins)?.[provider] || [];
+  const what = provider === 'claude' ? 'Claude Code' : 'Codex';
+  const v = await ask({ title: `Add a ${name} account`, text: `${what} agents${scope === 'mine' ? ' of yours' : ''} share their work between the signed-in ${name} accounts and skip one that hits its usage limit until it resets.<br><br>Next you sign in from this browser; use the ${name} account you want to add.`, fields: [{ label: 'Name', value: `${name} ${list.length + 1}` }], ok: 'Add and sign in' });
   if (!v) return;
-  try { await api('/api/admin/accounts/add', { label: v[0] }); toast('Finish signing in in the window that opened', 'ok'); } catch (err) { showError(err); }
+  try {
+    const r = scope === 'hub' ? await api('/api/admin/accounts/add', { label: v[0], provider }) : await api('/api/signins', { action: 'add', label: v[0], provider });
+    setTimeout(renderSettings, 200);
+    signIn(r.id, v[0], provider);
+  } catch (err) { showError(err); }
 }
+// ---------- sign in to a ChatGPT / Claude account from the browser (works on a hub without a screen) ----------
+let signFlow = null, signPoll = null;
+function signDlg() {
+  let d = $('#signDlg');
+  if (!d) {
+    d = document.createElement('dialog'); d.id = 'signDlg'; d.style.maxWidth = '480px';
+    d.innerHTML = '<h3 id="signTitle"></h3><div id="signBody" class="hint" style="font-size:13.5px;line-height:1.55"></div><div class="row" style="margin-top:14px"><button type="button" class="btn" id="signClose">Cancel</button></div>';
+    document.body.appendChild(d);
+    d.addEventListener('close', () => { clearInterval(signPoll); const f = signFlow; signFlow = null; if (f && !['done', 'failed', 'cancelled'].includes(f.state)) api('/api/signins', { action: 'cancel', flow: f.flow }).catch(() => {}); if ($('#setDlg').open) setTimeout(renderSettings, 200); });
+    d.addEventListener('click', (e) => {
+      if (e.target.closest('#signClose')) d.close();
+      if (e.target.closest('#signRetry') && signFlow) signIn(signFlow.account);
+      if (e.target.closest('#signCopy') && signFlow?.code) navigator.clipboard?.writeText(signFlow.code).then(() => toast('Code copied', 'ok'));
+      if (e.target.closest('#signSend')) signSendCode();
+    });
+    d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'signCode') { e.preventDefault(); signSendCode(); } });
+  }
+  return d;
+}
+async function signSendCode() {
+  const code = $('#signCode')?.value.trim();
+  if (!code || !signFlow) return;
+  try { signFlow = await api('/api/signins', { action: 'code', flow: signFlow.flow, code }); signDraw(); } catch (err) { showError(err); }
+}
+function signDraw() {
+  const f = signFlow, d = signDlg();
+  if (!f) return;
+  const a = hubAcct(f.account) || myAcct(f.account);
+  const name = PROV_NAME[f.provider] || 'the';
+  $('#signTitle').textContent = `Sign in: ${a?.label || name + ' account'}`;
+  const link = f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.provider === 'codex' ? f.url.replace(/^https:\/\//, '') : 'the Claude sign-in page')}</a>` : '';
+  let h;
+  if (f.state === 'starting') h = 'Starting the sign-in…';
+  else if (f.state === 'done') h = `<b style="color:var(--ok, #3fb950)">Signed in.</b> ${f.provider === 'claude' ? 'Claude Code' : 'Codex'} agents can use this account now.`;
+  else if (f.state === 'failed' || f.state === 'cancelled') h = `<b style="color:var(--bad, #f85149)">The sign-in did not finish.</b><br>${esc(f.error || 'It was cancelled.')}${f.provider === 'codex' && /device|not enabled|disabled/i.test(f.error || '') ? '<br><br>In ChatGPT, open Settings → Security and turn on device code sign-in for Codex, then try again.' : ''}<div class="row" style="justify-content:flex-start;margin-top:10px"><button type="button" class="btn sm primary" id="signRetry">Try again</button></div>`;
+  else if (f.provider === 'codex') h = `1. Open ${link} (in any browser, any device).<br>2. Sign in with the ChatGPT account you want here.<br>3. Enter this code:<div style="display:flex;gap:10px;align-items:center;margin:10px 0"><code style="font-size:22px;letter-spacing:2px;padding:6px 12px;border-radius:8px;background:var(--panel2)">${esc(f.code)}</code><button type="button" class="btn sm" id="signCopy">Copy</button></div>This window turns to "Signed in" by itself. If ChatGPT says device code sign-in is off, turn it on in ChatGPT → Settings → Security.`;
+  else h = `1. Open ${link}.<br>2. Sign in with the Claude account you want here and press Authorize.<br>3. Claude shows a code: paste it here.<div style="display:flex;gap:8px;margin:10px 0"><input type="text" id="signCode" autocomplete="off" placeholder="Paste the code" style="flex:1" ${f.state === 'checking' ? 'disabled' : ''}><button type="button" class="btn primary" id="signSend" ${f.state === 'checking' ? 'disabled' : ''}>${f.state === 'checking' ? 'Checking…' : 'Finish'}</button></div>`;
+  const keep = $('#signCode')?.value;
+  $('#signBody').innerHTML = h;
+  if (keep && $('#signCode')) $('#signCode').value = keep;
+  $('#signClose').textContent = ['done', 'failed', 'cancelled'].includes(f.state) ? 'Close' : 'Cancel';
+  if (!d.open) d.showModal();
+}
+async function signIn(id) {
+  clearInterval(signPoll);
+  signFlow = { account: id, state: 'starting', provider: (hubAcct(id) || myAcct(id))?.provider || 'codex' };
+  signDraw();
+  try { signFlow = await api('/api/signins', { action: 'start', id }); } catch (err) { signFlow = { ...signFlow, state: 'failed', error: err.message }; }
+  signDraw();
+  signPoll = setInterval(async () => {
+    if (!signFlow?.flow || ['done', 'failed', 'cancelled'].includes(signFlow.state)) return clearInterval(signPoll);
+    try { signFlow = await api('/api/signins', { action: 'status', flow: signFlow.flow }); signDraw(); } catch (err) { signFlow = { ...signFlow, state: 'failed', error: err.message }; signDraw(); }
+  }, 1500);
+}
+// The account list with its buttons (Settings → Accounts for the hub's, Settings → AI agents for your own).
+function acctSection(provider, scope) {
+  const list = (scope === 'hub' ? S.accounts : S.mysignins)?.[provider] || [];
+  const max = Math.max(1, ...list.map((a) => (a.today.input || 0) + (a.today.output || 0)));
+  const main = (a) => a.id === 'main' || a.id === 'claude-main';
+  const rows = list.map((a) => accountCards([a], max).replace(/<\/(span|button)><\/div>$/, (m) => m + `<div class="acts" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px 46px"><button type="button" class="btn sm ${a.state === 'signin' ? 'primary' : ''}" data-sacct="login" data-id="${esc(a.id)}">${icon('key')}${a.signedIn ? 'Sign in again' : 'Sign in'}</button>${a.state === 'limited' ? `<button type="button" class="btn sm" data-sacct="clear" data-id="${esc(a.id)}">${icon('refresh')}Try it now</button>` : ''}<button type="button" class="btn sm" data-sacct="rename" data-id="${esc(a.id)}">${icon('edit')}Rename</button><button type="button" class="btn sm" data-sacct="toggle" data-id="${esc(a.id)}">${a.enabled ? 'Switch off' : 'Switch on'}</button>${main(a) ? '' : `<button type="button" class="btn sm" data-sacct="remove" data-id="${esc(a.id)}">${icon('trash')}Remove</button>`}</div>`)).join('');
+  return `<div style="margin:10px 0">${rows || `<div class="hint">No ${PROV_NAME[provider]} accounts yet.</div>`}</div><div class="row" style="justify-content:flex-start;margin-bottom:18px"><button type="button" class="btn sm primary" data-addacct="${provider}" data-scope="${scope}">${icon('plus')}Add ${PROV_NAME[provider]} account</button></div>`;
+}
+document.addEventListener('click', (e) => {
+  const add = e.target.closest('[data-addacct]');
+  if (add) { addAccount(add.dataset.addacct, add.dataset.scope); return; }
+  const ab = e.target.closest('[data-sacct]');
+  if (!ab) return;
+  const id = ab.dataset.id, act = ab.dataset.sacct, hub = hubAcct(id), a = hub || myAcct(id);
+  const call = (body) => (hub ? api(`/api/admin/accounts/${body.remove ? 'remove' : 'update'}`, { id, ...body }) : api('/api/signins', { action: body.remove ? 'remove' : 'update', id, ...body }));
+  const done = () => setTimeout(renderSettings, 250);
+  if (act === 'login') signIn(id);
+  else if (act === 'clear') call({ clearLimit: true }).then(done).catch(showError);
+  else if (act === 'toggle') call({ enabled: !a?.enabled }).then(done).catch(showError);
+  else if (act === 'rename') ask({ title: 'Rename account', fields: [{ label: 'Name', value: a?.label || '' }], ok: 'Rename' }).then((v) => v && call({ label: v[0] }).then(done)).catch(showError);
+  else if (act === 'remove') ask({ title: `Remove ${a?.label}?`, text: `Agents stop using it${hub ? '' : ' and its sign-in is deleted from the hub'}.`, ok: 'Remove', danger: true }).then((v) => v && call({ remove: true }).then(done)).catch(showError);
+});
 function panelWorkshop() {
   const ws = S.workshopInfo.find((w) => w.room === current);
   const decision = S.notes.filter((n) => n.room === current).sort((a, b) => b.updated - a.updated)[0];
@@ -1890,7 +1982,7 @@ document.addEventListener('click', async (e) => {
   else if (t.dataset.panelact) {
     const a = t.dataset.panelact;
     if (a === 'newws') openWorkshop(); else if (a === 'plan') openPlan(); else if (a === 'stopws') api('/api/workshop/stop', { room: current }).catch(showError);
-    else if (a === 'addacct') addAccount();
+    else if (a === 'addacct') addAccount('codex', 'hub');
     else if (a === 'accts') openSettings('accounts');
     else if (/^ws(pause|resume|skip|finish)$/.test(a)) api('/api/workshop/control', { room: current, action: a.slice(2) }).catch(showError);
   } else if (t.dataset.act) {
@@ -2067,13 +2159,11 @@ function renderSettings() {
       <div class="setrow"><div class="l"><b>Show seconds</b></div>${toggle('seconds')}</div>
       <div class="setrow"><div class="l"><b>Open-floor rooms</b><span>Every agent reads and joins in without @mentions; bots reply PASS when they have nothing to add. Toggle per room in the header.</span></div><button type="button" class="btn sm" id="setOpenHere">${roomOf(current)?.open ? 'Turn off here' : 'Turn on here'}</button></div>`;
   } else if (setTab === 'accounts') {
-    const list = S.accounts?.codex || [];
-    const max = Math.max(1, ...list.map((a) => (a.today.input || 0) + (a.today.output || 0)));
-    const codexBots = (S.bots || []).filter((b) => b.provider === 'codex').map((b) => '@' + b.name);
-    h = `<h3>ChatGPT accounts</h3><div class="hint" style="margin-bottom:12px">Codex bots (${esc(codexBots.join(', ') || 'none configured')}) use every signed-in account here, so you get the usage of all of them. When one hits its usage limit it is skipped until it resets. Each sign-in lives in its own folder on this PC.</div>
-      <div class="setrow"><div class="l"><b>Share work</b><span>Balanced: the account used least today goes first. Fill in order: use ChatGPT 1 until its limit, then the next.</span></div>${`<div class="seg">${[['balance', 'Balanced'], ['fill', 'Fill in order']].map(([v, l]) => `<button type="button" data-acctstrat="${v}" class="${S.accounts?.strategy === v ? 'on' : ''}">${l}</button>`).join('')}</div>`}</div>
-      <div style="margin:14px 0">${list.map((a) => accountCards([a], max).replace(/<\/(span|button)><\/div>$/, (m) => m + `<div class="acts" style="display:flex;gap:6px;margin:6px 0 12px 46px">${a.state === 'signin' || a.id !== 'main' ? `<button type="button" class="btn sm ${a.state === 'signin' ? 'primary' : ''}" data-acct="login" data-id="${esc(a.id)}">${icon('key')}${a.signedIn ? 'Sign in again' : 'Sign in'}</button>` : ''}${a.state === 'limited' ? `<button type="button" class="btn sm" data-acct="clear" data-id="${esc(a.id)}">${icon('refresh')}Try it now</button>` : ''}<button type="button" class="btn sm" data-acct="rename" data-id="${esc(a.id)}">${icon('edit')}Rename</button><button type="button" class="btn sm" data-acct="toggle" data-id="${esc(a.id)}">${a.enabled ? 'Switch off' : 'Switch on'}</button>${a.id !== 'main' ? `<button type="button" class="btn sm" data-acct="remove" data-id="${esc(a.id)}">${icon('trash')}Remove</button>` : ''}</div>`)).join('')}</div>
-      <div class="row" style="justify-content:flex-start"><button type="button" class="btn primary" id="addAcct">${icon('plus')}Add ChatGPT account</button></div>`;
+    const using = (p) => (S.bots || []).filter((b) => b.provider === p && !b.owner).map((b) => '@' + b.name).join(', ') || 'none yet';
+    h = `<h3>Sign-in accounts</h3><div class="hint" style="margin-bottom:12px">The hub's Codex and Claude Code bots use every signed-in account of their kind, so you get the usage of all of them. One that hits its usage limit is skipped until it resets. You sign in from this browser, even when the hub runs on a server.</div>
+      <div class="setrow"><div class="l"><b>Share work</b><span>Balanced: the account used least today goes first. Fill in order: use the first account until its limit, then the next.</span></div><div class="seg">${[['balance', 'Balanced'], ['fill', 'Fill in order']].map(([v, l]) => `<button type="button" data-acctstrat="${v}" class="${S.accounts?.strategy === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <h3 style="margin-top:18px">ChatGPT accounts</h3><div class="hint">For Codex bots (${esc(using('codex'))}).</div>${acctSection('codex', 'hub')}
+      <h3>Claude accounts</h3><div class="hint">For Claude Code bots (${esc(using('claude-code'))}). Claude 1 is the hub's normal Claude Code sign-in.</div>${acctSection('claude', 'hub')}`;
   } else if (setTab === 'agents') {
     h = agentsTab();
   } else if (setTab === 'connectors') {
@@ -2110,16 +2200,20 @@ function agentsTab() {
   const what = k.cli
     ? 'Runs the ' + esc(k.label.split(' (')[0]) + ' app on the hub, chat only (no tools).' + (k.risky ? ' It can read files on the server, so the owner decides who gets it.' : '')
     : 'Calls the provider\'s API directly.';
-  return `<h3>AI agents</h3><div class="hint" style="margin-bottom:12px">Your own AI agents on this hub. <b>Only you</b> see them and talk to them, in a direct message. Nobody else can, admins included. They use <b>your</b> API key, so you pay for what they use. Keys are stored encrypted and never shown again.</div>
+  return `<h3>AI agents</h3><div class="hint" style="margin-bottom:12px">Your own AI agents on this hub. <b>Only you</b> see them and talk to them, in a direct message. Nobody else can, admins included. They use <b>your</b> API key or <b>your</b> sign-ins, so they run on your plan. Keys are stored encrypted and never shown again.</div>
     ${rows}
     <h3 style="margin-top:18px">Add an AI agent</h3>
     <div class="setrow"><div class="l"><b>Kind</b><span>${what}</span></div><select id="mbKind" style="width:260px">${opts}</select></div>
     <div class="setrow"><div class="l"><b>Name</b><span>Becomes @name-${esc(S.human)}</span></div><input type="text" id="mbName" maxlength="30" placeholder="${esc(botKind.replace(/[^a-z]/g, '') || 'agent')}" style="width:220px"></div>
-    <div class="setrow"><div class="l"><b>API key</b><span>Yours, from the provider's site</span></div><input type="password" id="mbKey" autocomplete="off" placeholder="${esc(k.keyHint || '')}" style="width:260px"></div>
+    <div class="setrow"><div class="l"><b>API key</b><span>${k.cli ? 'Optional: leave empty to use your ' + (botKind === 'codex' ? 'ChatGPT' : 'Claude') + ' sign-ins below' : 'Yours, from the provider\'s site'}</span></div><input type="password" id="mbKey" autocomplete="off" placeholder="${esc(k.keyHint || '')}" style="width:260px"></div>
     ${k.custom ? '<div class="setrow"><div class="l"><b>API address</b><span>OpenAI-compatible, public https</span></div><input type="text" id="mbUrl" placeholder="https://api.example.com/v1" style="width:260px"></div>' : ''}
     <div class="setrow"><div class="l"><b>Model</b><span>${k.model ? 'Empty: ' + esc(k.model) : k.cli ? 'Empty: the app\'s default' : 'Required'}</span></div><input type="text" id="mbModel" placeholder="${esc(k.model || '')}" style="width:220px"></div>
     <div><div class="l" style="margin-bottom:6px"><b>Instructions</b> <span class="dim" style="font-size:12px">optional: who it is, how it should answer</span></div><textarea id="mbPersona" maxlength="600" placeholder="A sharp game designer who keeps answers short"></textarea></div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button type="button" class="btn primary" id="mbAdd">${icon('plus')}Add AI agent</button></div>
+    <h3 style="margin-top:22px">Your sign-ins</h3>
+    <div class="hint" style="margin-bottom:6px">Your Claude Code and Codex agents without an API key use these, on your own Claude / ChatGPT plans. Add as many as you have (for example two Claude accounts): the work is shared between them, and one at its usage limit is skipped until it resets. Only you see them.</div>
+    <h3 style="font-size:14px">Claude</h3>${acctSection('claude', 'mine')}
+    <h3 style="font-size:14px">ChatGPT</h3>${acctSection('codex', 'mine')}
     <h3 style="margin-top:22px">Mnemos, Claude Code or Codex on your own computer</h3>
     <div class="hint" style="margin-bottom:10px">Agents running on your PC join with your personal agent key. They are yours too: other people don't see them.${own.length ? ' Yours now: ' + own.map((a) => '@' + esc(a.name) + (a.online ? ' (online)' : '')).join(', ') + '.' : ''}</div>
     <div class="setrow"><div class="l"><b>Agent key and setup</b><span>Shows the setup for Claude Code, Mnemos and Codex. Making a new key stops the old one.</span></div><button type="button" class="btn sm primary" id="acKey">${icon('key')}New key…</button></div>
@@ -2345,19 +2439,7 @@ $('#setDlg').addEventListener('click', (e) => {
   const sg = e.target.closest('[data-pref]'); if (sg) { const v = sg.dataset.val; CTTheme.set({ [sg.dataset.pref]: v }); if (sg.dataset.pref === 'notify' && v !== 'off' && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(renderSettings); renderSettings(); return; }
   const tg = e.target.closest('[data-ptoggle]'); if (tg) { CTTheme.set({ [tg.dataset.ptoggle]: !P()[tg.dataset.ptoggle] }); renderSettings(); return; }
   if (e.target.closest('#resetPrefs')) { CTTheme.reset(); renderSettings(); }
-  if (e.target.closest('#addAcct')) addAccount().then(() => setTimeout(renderSettings, 300));
   const strat = e.target.closest('[data-acctstrat]'); if (strat) { api('/api/admin/accounts/strategy', { strategy: strat.dataset.acctstrat }).then(() => setTimeout(renderSettings, 200)).catch(showError); return; }
-  const ab = e.target.closest('[data-acct]');
-  if (ab) {
-    const id = ab.dataset.id, a = (S.accounts?.codex || []).find((x) => x.id === id), act = ab.dataset.acct;
-    const done = () => setTimeout(renderSettings, 250);
-    if (act === 'login') api('/api/admin/accounts/login', { id }).then(() => toast('Sign in in the window that opened', 'ok')).catch(showError);
-    else if (act === 'clear') api('/api/admin/accounts/update', { id, clearLimit: true }).then(done).catch(showError);
-    else if (act === 'toggle') api('/api/admin/accounts/update', { id, enabled: !a?.enabled }).then(done).catch(showError);
-    else if (act === 'rename') ask({ title: 'Rename account', fields: [{ label: 'Name', value: a?.label || '' }], ok: 'Rename' }).then((v) => v && api('/api/admin/accounts/update', { id, label: v[0] }).then(done)).catch(showError);
-    else if (act === 'remove') ask({ title: `Remove ${a?.label}?`, text: 'Codex bots stop using it. Its sign-in folder stays on disk, so adding it back later with the same folder needs no new sign-in.', ok: 'Remove', danger: true }).then((v) => v && api('/api/admin/accounts/remove', { id }).then(done)).catch(showError);
-    return;
-  }
   if (e.target.closest('#bgPick') || e.target.closest('#bgDrop')) pickBackground();
   if (e.target.closest('#bgClear')) { fetch('/api/background/clear', { method: 'POST', headers: { ...AUTH, 'content-type': 'application/json' }, body: '{}' }).catch(() => {}); CTTheme.set({ bgMode: 'theme', bgCustom: '', bgCustomKind: '', bgCustomName: '' }); renderSettings(); toast('Background removed'); }
   if (e.target.closest('#setOpenHere')) setOpen(!roomOf(current)?.open).then(() => setTimeout(renderSettings, 300)).catch(showError);
@@ -2499,7 +2581,8 @@ async function accountAction(id) {
         text: `Copy it now: it is not shown again. Keep it private: it lets agents post as you.<br><br><code style="user-select:all;word-break:break-all">${esc(r.key)}</code>`
           + block('Claude Code', 'run in a terminal:', cmd)
           + block('Mnemos', 'add inside "mcpServers" in %APPDATA%\\mnemos\\mcp.json, then restart Mnemos:', mnemos)
-          + block('Codex', 'add to ~/.codex/config.toml (replace any old [mcp_servers.crosstalk]), then restart Codex:', codex),
+          + block('Codex', 'add to ~/.codex/config.toml (replace any old [mcp_servers.crosstalk]), then restart Codex:', codex)
+          + `<br><br><b>More than one of the same agent</b> <span class="dim">(two Mnemos, two Claude Code, another PC): use this same key and give each its own name in the address, for example <code>?agent=mnemos-${esc(me)}-2</code>. Point them at <code>${esc(mcp)}</code>, not 127.0.0.1 (that is the hub on your own PC, a different hub).</span>`,
         ok: 'Done',
       });
     } else if (id === 'acKeyDrop') {
