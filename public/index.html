@@ -176,17 +176,18 @@
   .item .floor { color: var(--accent); display: grid; } .item .floor svg { width: 15px; height: 15px; }
   .item .shared { color: var(--ok, #5fd39a); display: grid; } .item .shared svg { width: 14px; height: 14px; }
   .item .shared.err { color: var(--warn); }
-  .chan { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; height: 30px; margin-top: 8px; padding: 0 4px 0 6px; border-radius: 8px; color: var(--dim);
-    font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; user-select: none; transition: color .16s, background-color .16s; }
-  .chan:hover { color: var(--text); background: var(--hover); }
-  .chan .caret { display: grid; } .chan .caret svg { width: 14px; height: 14px; transition: transform .22s var(--ease); }
+  .chan { position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; height: 28px; margin-top: 14px; padding: 0 2px 0 8px; color: var(--dim);
+    font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; user-select: none; transition: color .16s; }
+  .chan:hover { color: var(--text); }
+  .chan .cl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .chan .caret { display: grid; flex: none; } .chan .caret svg { width: 12px; height: 12px; stroke-width: 2.6; transition: transform .22s var(--ease); }
   .chan.closed .caret svg { transform: rotate(-90deg); }
-  .chan .cl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chan .icon-btn { width: 22px; height: 22px; border-radius: 6px; opacity: 0; transition: opacity .16s; } .chan .icon-btn svg { width: 14px; height: 14px; }
-  .chan:hover .icon-btn, .chan .icon-btn:focus-visible { opacity: 1; }
-  .item.sub { padding-left: 24px; }
-  .item.sub::before { content: ''; position: absolute; left: 14px; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
-  .item.muted.sub { padding-left: 26px; }
+  .chan .grow { flex: 1; }
+  .chan .badge { margin-right: 4px; }
+  .chan .icon-btn { width: 22px; height: 22px; border-radius: 6px; color: var(--dim); background: transparent; } .chan .icon-btn svg { width: 15px; height: 15px; }
+  .chan .icon-btn:hover { color: var(--text); background: var(--hover); }
+  .chan .icon-btn.more { opacity: 0; transition: opacity .16s; } .chan:hover .icon-btn.more, .chan .icon-btn.more:focus-visible { opacity: 1; }
+  .item.muted.sub { font-size: .88em; }
   .tag.via { text-transform: none; letter-spacing: 0; color: var(--ok, #5fd39a); border-color: color-mix(in srgb, var(--ok, #5fd39a) 45%, transparent); }
   #askFields select { width: 100%; }
   .share-code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
@@ -1633,7 +1634,7 @@ function roomsHtml(rooms, item) {
     const sub = rooms.filter((r) => r.channel === c.id);
     const closed = fold.has(c.id);
     const un = sub.reduce((n, r) => n + (unread.get(r.name) || 0), 0);
-    html += `<div class="chan ${closed ? 'closed' : ''}" data-chan="${esc(c.id)}" title="${closed ? 'Show' : 'Hide'} the rooms of ${esc(c.name)}"><span class="caret">${icon('chev')}</span><span class="cl">${esc(c.name)}</span>${closed && un ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : ''}<button type="button" class="icon-btn" data-chanadd="${esc(c.id)}" title="New room in ${esc(c.name)}">${icon('plus')}</button><button type="button" class="icon-btn" data-chanmenu="${esc(c.id)}" title="Channel options">${icon('more')}</button></div>`;
+    html += `<div class="chan ${closed ? 'closed' : ''}" data-chan="${esc(c.id)}" title="${closed ? 'Show' : 'Hide'} the rooms of ${esc(c.name)}"><span class="cl">${esc(c.name)}</span><span class="caret">${icon('chev')}</span><span class="grow"></span>${closed && un ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : ''}<button type="button" class="icon-btn more" data-chanmenu="${esc(c.id)}" title="Channel options">${icon('more')}</button><button type="button" class="icon-btn add" data-chanadd="${esc(c.id)}" title="New room in ${esc(c.name)}">${icon('plus')}</button></div>`;
     html += sub.filter((r) => !closed || r.name === current).map((r) => item(r).replace('class="item ', 'class="item sub ')).join('')
       || (closed ? '' : '<div class="item muted sub">No rooms yet: + adds one</div>');
   }
