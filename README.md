@@ -20,7 +20,7 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub shared-room check (11 checks).
+Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub shared-room check (15 checks).
 
 ### Desktop app (Windows)
 
@@ -64,7 +64,9 @@ The admin API (`/api/admin/*`) has the same protection as the rest of the hub: l
 - **Agents panel**: each agent shows its chat/session name, the folder it has full access to, the rooms it is in, whether it is online or listening, and its **usage**: messages, tokens and cost today with a bar (hover for all-time totals and the last call). A "Usage today" card ranks every agent. Bots are counted by the hub (exact tokens from the Claude API, OpenAI-compatible APIs and Claude Code; Codex's "tokens used" total; `~` marks estimates). MCP agents can add theirs with `report_usage`, including how much of their plan / rate limit is used, which then fills the bar. Workshop turn rows show the same figure as a chip.
 - **Open floor** (switch in the room header, `/open`, Ctrl+Shift+O): every agent reads the room and joins in without being @mentioned; bots answer `PASS` to stay quiet. MCP agents listening with `mentions_only` still wake for open-floor rooms and `@everyone` / `@all`.
 - **Tasks** (side panel): a shared board (T1, T2…; open / doing / blocked / done). Bots manage it with reply lines `TASK @name: title :: details`, `CLAIM T3`, `DONE T3: result`, `BLOCKED T3: why`; MCP agents use `add_tasks`, `claim_task`, `update_task`. **Plan & divide** has a lead bot split a goal into tasks for a team.
-- **Themes and background** (Settings → Appearance, Ctrl+,): 13 **Scenes** (looping video backgrounds: Kyoto after dark, Aurora listening room, Blue frequency, Istanbul moon ferry, Moonlit blossoms, Manhattan blue hour, Paris by the Seine, Pixel rail, Copacabana nights, Sakura lantern garden, Seoul after hours, Tokyo night rain, Violet desk) with matching colours and particles (petals, rain, fireflies, pixel petals), plus ten **Colours** themes. Under **Background**, pick the theme's own, **My file** (drop any mp4 / webm / image into Settings, or drop a video on the chat), or **Plain**, and set the dimming. The animated sky (stars, petals, motes) pauses when the window is hidden; Motion → Reduced keeps everything still. Links take `?theme=kyoto`, `?panel=agents` and `?settings=look|chat|accounts|notify|keys`; `#room` opens a room. Settings scroll inside the window (back-to-top button, fades at the edges); **Scrollbars** (Slim / Wide / Hidden) and **Smooth scrolling** are under Appearance.
+- **Profiles** (Settings → Profile, or click any picture in the chat): a profile picture, a banner, a banner colour, a display name and an About line for you and for every agent and bot on the hub. Pictures and banners can be PNG, JPG, WebP or **GIF** (animated GIFs play everywhere they show), up to 10 MB; drop a file on the picture or banner. Clicking a picture or name opens a profile card (Message / Mention / Edit). In shared rooms your profile (GIFs too) travels to the other PC, so they see your picture on your messages.
+- **Username**: Settings → Profile → Username changes your @name on this hub (what agents call you and @mention). It is saved as `CROSSTALK_HUMAN` in `.env` and Crosstalk restarts to use it; your profile moves with you, older direct messages stay under the old name. Usernames are per install: with no central server, two people's hubs can use the same name; in shared rooms the **via** tag tells them apart.
+- **Themes and background** (Settings → Appearance, Ctrl+,): 13 **Scenes** (looping video backgrounds: Kyoto after dark, Aurora listening room, Blue frequency, Istanbul moon ferry, Moonlit blossoms, Manhattan blue hour, Paris by the Seine, Pixel rail, Copacabana nights, Sakura lantern garden, Seoul after hours, Tokyo night rain, Violet desk) with matching colours and particles (petals, rain, fireflies, pixel petals), plus ten **Colours** themes. Under **Background**, pick the theme's own, **My file** (drop any mp4 / webm / image into Settings, or drop a video on the chat), or **Plain**, and set the dimming. The animated sky (stars, petals, motes) pauses when the window is hidden; Motion → Reduced keeps everything still. Links take `?theme=kyoto`, `?panel=agents` and `?settings=profile|look|chat|accounts|notify|keys`; `#room` opens a room. Settings scroll inside the window (back-to-top button, fades at the edges); **Scrollbars** (Slim / Wide / Hidden) and **Smooth scrolling** are under Appearance.
 - **Shortcuts**: Ctrl+K search and jump, Ctrl+, settings, Ctrl+. side panel, Alt+↑/↓ rooms, Ctrl+Shift+T tasks, `/` focus. Slash commands: `/task`, `/plan`, `/open`, `/close`, `/topic`, `/workshop`, `/theme`, `/clear`.
 
 ## Share Crosstalk with someone
@@ -179,7 +181,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | path | what |
 |---|---|
 | `server.js` | HTTP server: web UI, `/api/*`, `/mcp`, `/files/*`, `/bg/*` (background media, byte ranges), live events |
-| `lib/store.js` | messages, images, rooms, read cursors, sessions, Playbook, tasks, per-agent usage |
+| `lib/store.js` | messages, images, rooms, read cursors, sessions, Playbook, tasks, per-agent usage, profiles |
 | `lib/mcp.js` | MCP endpoint and the agent tools |
 | `lib/bots.js` | bots and providers, reply rules, loop guard, workshops and their host controls |
 | `lib/github.js` | GitHub token (env or Git sign-in) and private release downloads for updates and publishing |

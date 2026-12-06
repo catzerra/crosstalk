@@ -32,7 +32,7 @@ function startHub(name, port) {
   const dir = path.join(tmp, name);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify({ humanName: name, bots: [] }));
-  const env = { ...process.env, CROSSTALK_PORT: String(port), CROSSTALK_DATA: path.join(dir, 'data'), CROSSTALK_CONFIG: path.join(dir, 'agents.json'), CROSSTALK_ACCOUNTS_DIR: path.join(dir, 'accounts'), CROSSTALK_UPDATE_URL: '' };
+  const env = { ...process.env, CROSSTALK_PORT: String(port), CROSSTALK_DATA: path.join(dir, 'data'), CROSSTALK_CONFIG: path.join(dir, 'agents.json'), CROSSTALK_ACCOUNTS_DIR: path.join(dir, 'accounts'), CROSSTALK_UPDATE_URL: '', CROSSTALK_ENV_FILE: path.join(dir, '.env') };
   const proc = spawn(process.execPath, [path.join(root, 'server.js')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   const base = `http://127.0.0.1:${port}`;
   const api = async (p, body) => {
@@ -49,6 +49,8 @@ const A = startHub('alice', PORT);
 const B = startHub('bob', PORT + 100);
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const msgs = (h, room = 'proj') => h.api(`/api/messages?room=${room}&limit=100`);
+const GIF = Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
+const upload = (h, name, slot, type, buf) => fetch(`${h.base}/api/profile/image?name=${name}&slot=${slot}`, { method: 'POST', headers: { 'content-type': type }, body: buf });
 
 try {
   await until(() => A.api('/api/state'));
@@ -123,6 +125,32 @@ try {
   }
   ok('alice sees bob as a member; each PC writes only its own folder in the relay');
 
+  // profiles: an animated GIF picture, a PNG banner, a display name; bad files refused
+  let res = await upload(A, 'alice', 'avatar', 'image/gif', GIF);
+  assert.equal(res.status, 200);
+  const gifId = (await res.json()).avatar;
+  assert.match(gifId, /\.gif$/);
+  res = await upload(A, 'alice', 'banner', 'image/png', Buffer.from(PNG.split(',')[1], 'base64'));
+  assert.equal(res.status, 200);
+  await A.api('/api/profile', { name: 'alice', display: 'Alice A.', about: 'Level designer', color: '#ff6fa3' });
+  const ap = (await A.api('/api/state')).profiles.alice;
+  assert.equal(ap.avatar, gifId);
+  assert.equal(ap.display, 'Alice A.');
+  const gif = await fetch(`${A.base}/files/${gifId}`);
+  assert.equal(gif.headers.get('content-type'), 'image/gif');
+  assert.equal((await upload(A, 'alice', 'avatar', 'image/png', Buffer.from('not a picture at all, just text'))).status, 400);
+  assert.equal((await upload(A, 'nobody-here', 'avatar', 'image/gif', GIF)).status, 404);
+  ok('profile: GIF picture, banner, display name and about saved; non-images and unknown names refused');
+
+  const bp = await until(async () => (await B.api('/api/state')).shares[0]?.peers.find((p) => p.profile?.avatar === gifId && p.profile.banner)?.profile);
+  assert.equal(bp.display, 'Alice A.');
+  assert.equal((await fetch(`${B.base}/files/${gifId}`)).headers.get('content-type'), 'image/gif');
+  ok("bob's hub gets alice's profile through the shared room, GIF included");
+
+  await A.api('/api/profile', { name: 'alice', avatar: '' });
+  assert.equal((await fetch(`${A.base}/files/${gifId}`)).status, 404, 'a removed picture is deleted');
+  ok('removing a picture deletes its file');
+
   // a hub restart keeps syncing (state on disk), and catches up on what was said while it was off
   B.proc.kill();
   await sleep(500);
@@ -140,6 +168,14 @@ try {
   const syncJson = fs.readFileSync(path.join(A.dir, 'data', 'sync.json'), 'utf8');
   assert.ok(!/token|pat_|password|authorization/i.test(syncJson));
   ok('sync.json holds no tokens');
+
+  // username: saved to this install's .env (the hub uses it after a restart); reserved names refused
+  await assert.rejects(A.api('/api/profile/username', { username: 'everyone' }), /already used/);
+  const u = await A.api('/api/profile/username', { username: '@Alicia' });
+  assert.equal(u.username, 'alicia');
+  assert.match(fs.readFileSync(path.join(A.dir, '.env'), 'utf8'), /^CROSSTALK_HUMAN=alicia$/m);
+  assert.equal((await A.api('/api/state')).profiles.alicia.display, 'Alice A.', 'the profile moves with the username');
+  ok('username change: saved per install, profile follows, reserved names refused');
   B2.proc.kill();
   console.log(`\nsync: all ${passed} checks passed`);
 } catch (e) {

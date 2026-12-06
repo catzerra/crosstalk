@@ -205,6 +205,31 @@
     background: linear-gradient(140deg, hsl(var(--h) 60% 58%), hsl(calc(var(--h) + 40) 60% 42%)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); }
   .av.sm { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
   .av svg { width: 62%; height: 62%; }
+  .av.img { background: var(--panel2); }
+  .av.img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  [data-prof] { cursor: pointer; }
+  /* profile card: banner + picture + name (GIFs play) */
+  .pcard { border-radius: calc(var(--r) + 4px); overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+  .pcard .bn { position: relative; height: 128px; background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 35%, #05070d)); }
+  .pcard .bn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pcard .top { display: flex; align-items: flex-end; gap: 12px; padding: 0 18px; margin-top: -42px; position: relative; }
+  .pcard .top .av { width: 84px; height: 84px; border-radius: 22px; font-size: 34px; box-shadow: 0 0 0 5px var(--panel); }
+  .pcard .pb { padding: 10px 18px 18px; }
+  .pcard h4 { margin: 0; font-size: 1.35em; line-height: 1.2; overflow-wrap: anywhere; }
+  .pcard .handle { color: var(--dim); font-size: .95em; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
+  .pcard .about { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+  .pcard .about:empty { display: none; }
+  .pcard .acts { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  #profDlg { padding: 0; width: min(420px, 94vw); background: var(--panel); }
+  #profDlg .pcard { border: 0; border-radius: 0; }
+  .pf-edit { display: grid; gap: 12px; margin-top: 14px; }
+  .pf-drop { position: relative; }
+  .pf-drop.over::after { content: 'Drop to use this picture'; position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 35%, transparent); color: #fff; font-weight: 600; border-radius: inherit; }
+  .pf-edit textarea { width: 100%; min-height: 70px; resize: vertical; }
+  .pf-who { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .pf-who button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; }
+  .pf-who button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel2)); }
+  .pf-who .av { width: 24px; height: 24px; border-radius: 50%; font-size: 11px; }
   .av.p-claude { background: #f3e3d1; color: #d6633a; } .av.p-codex { background: #10141c; color: #e9edf5; box-shadow: inset 0 0 0 1px var(--line); }
   .av.p-gemini { background: #0e1630; color: #9db5ff; box-shadow: inset 0 0 0 1px var(--line); } .av.p-sys { background: var(--panel2); color: var(--dim); }
   .bd { min-width: 0; flex: 1; }
@@ -631,9 +656,12 @@
   </form>
 </dialog>
 
+<dialog id="profDlg"><div id="profBody"></div></dialog>
+
 <dialog id="setDlg">
   <div class="set-wrap">
     <div class="set-nav"><h3>Settings</h3>
+      <div class="item" data-set="profile"><span class="ic" data-i="user"></span><span class="lbl">Profile</span></div>
       <div class="item active" data-set="look"><span class="ic" data-i="palette"></span><span class="lbl">Appearance</span></div>
       <div class="item" data-set="chat"><span class="ic" data-i="chat"></span><span class="lbl">Chat</span></div>
       <div class="item" data-set="accounts"><span class="ic" data-i="user"></span><span class="lbl">Accounts</span></div>
@@ -753,13 +781,19 @@ function providerOf(name) {
   if (/gemini/i.test(p)) return 'gemini';
   return '';
 }
-function avatar(name, sm) {
+// prof: a profile to use instead of this hub's (a person in a shared room); null = none
+function avatar(name, sm, prof) {
   if (name === 'crosstalk') return `<div class="av p-sys ${sm ? 'sm' : ''}">${icon('info')}</div>`;
+  const pr = prof === undefined ? profileOf(name) : prof;
+  if (pr?.avatar) return `<div class="av img ${sm ? 'sm' : ''}" style="--h:${hue(name)}"><img src="${fileUrl(pr.avatar)}" alt="" loading="lazy" draggable="false"></div>`;
   const p = providerOf(name);
-  const glyph = p === 'claude' ? icon('spark') : p === 'codex' ? icon('knot') : p === 'gemini' ? icon('star4') : esc(name[0]?.toUpperCase() || '?');
+  const glyph = p === 'claude' ? icon('spark') : p === 'codex' ? icon('knot') : p === 'gemini' ? icon('star4') : esc((pr?.display || name)[0]?.toUpperCase() || '?');
   return `<div class="av ${p ? 'p-' + p : ''} ${sm ? 'sm' : ''}" style="--h:${hue(name)}">${glyph}</div>`;
 }
-const displayName = (n) => n === S.human ? 'You' : (agentOf(n)?.chat && agentOf(n).kind === 'mcp' ? n : n.charAt(0).toUpperCase() + n.slice(1));
+const profileOf = (n) => S.profiles?.[n] || null;
+// A shared room's person: the profile their PC sent (by the name in the "via" tag).
+const peerProfile = (via) => { for (const sh of S.shares || []) { const p = sh.peers.find((x) => x.name === via); if (p?.profile) return p.profile; } return null; };
+const displayName = (n) => profileOf(n)?.display || (n === S.human ? 'You' : (agentOf(n)?.chat && agentOf(n).kind === 'mcp' ? n : n.charAt(0).toUpperCase() + n.slice(1)));
 
 // ---------- markdown-ish rendering ----------
 function inline(s) {
@@ -844,8 +878,10 @@ function glide(list) {
 }
 function renderSide() {
   $('#ver').textContent = (S.version ? 'v' + S.version : '') + (S.human ? ' · @' + S.human : '');
-  $('#meName').textContent = 'You';
-  setHtml('#meAv', esc((S.human || 'y')[0].toUpperCase())); $('#meAv').style.setProperty('--h', hue(S.human));
+  const mine = profileOf(S.human);
+  $('#meName').textContent = mine?.display || 'You';
+  setHtml('#meAv', mine?.avatar ? `<img src="${fileUrl(mine.avatar)}" alt="">` : esc((mine?.display || S.human || 'y')[0].toUpperCase())); $('#meAv').style.setProperty('--h', hue(S.human));
+  $('#meAv').classList.toggle('img', Boolean(mine?.avatar)); $('#meAv').dataset.prof = S.human || ''; $('#meAv').title = 'Your profile';
   const rooms = S.rooms.filter((r) => !r.dm).sort((a, b) => (a.name === 'general' ? -1 : b.name === 'general' ? 1 : a.name.localeCompare(b.name)));
   const dms = S.rooms.filter((r) => r.dm).sort((a, b) => b.lastTs - a.lastTs);
   const item = (r) => {
@@ -918,11 +954,14 @@ function msgHtml(m, prev) {
   if (m.kind === 'system') return sep + `<div class="sys" data-id="${m.id}"><span class="dotsys"></span><span>${inline(m.text)} <span style="opacity:.6;font-size:11px">· ${timeOf(m.ts)}</span></span></div>`;
   const cont = P().group && !sep && prev && prev.kind !== 'system' && prev.from === m.from && prev.to === m.to && m.ts - prev.ts < 5 * 60e3;
   const a = agentOf(m.from);
+  // whose picture: a shared room's person uses their own profile; your messages use yours under any old name
+  const pr = m.via ? (m.human ? peerProfile(m.via) : null) : isMine(m) ? profileOf(S.human) : profileOf(m.from);
+  const who = m.via ? (pr?.display || m.from) : isMine(m) ? displayName(S.human) : displayName(m.from);
   const tag = m.via ? `<span class="tag via" title="Came from ${esc(m.via)}'s Crosstalk (shared room)">${m.human ? '' : 'AI · '}via ${esc(m.via)}</span>` : isMine(m) ? '' : a?.kind === 'bot' ? '<span class="tag">bot</span>' : a?.kind === 'mcp' ? '<span class="tag">agent</span>' : '';
   const tools = `<div class="tools"><button class="icon-btn" data-act="reply" title="Reply">${icon('reply')}</button><button class="icon-btn" data-act="copy" title="Copy text">${icon('copy')}</button><button class="icon-btn" data-act="task" title="Make a task">${icon('tasks')}</button><button class="icon-btn" data-act="save" title="Save to Playbook">${icon('book')}</button><button class="icon-btn" data-act="del" title="Delete">${icon('trash')}</button></div>`;
   return sep + `<div class="msg ${m.kind} ${cont ? 'cont' : ''} ${mentionsMe(m) ? 'me-mention' : ''}" data-id="${m.id}" style="--h:${hue(m.from)}">
-    <div class="gutter">${cont ? `<time>${timeOf(m.ts)}</time>` : avatar(m.from)}</div>
-    <div class="bd">${cont ? '' : `<div class="meta"><b style="color:${isMine(m) ? 'var(--text)' : `color-mix(in srgb, hsl(${hue(m.from)} 70% 72%) 55%, var(--text))`}">${esc(displayName(m.from))}</b>${tag}${m.to ? `<span class="to">→ @${esc(m.to)}</span>` : ''}<time title="${esc(new Date(m.ts).toLocaleString())}">${timeOf(m.ts)}</time></div>`}
+    <div class="gutter">${cont ? `<time>${timeOf(m.ts)}</time>` : `<span data-prof="${esc(isMine(m) ? S.human : m.from)}" data-via="${esc(m.via || '')}" data-human="${m.human ? 1 : ''}" title="View profile">${avatar(m.from, false, pr)}</span>`}</div>
+    <div class="bd">${cont ? '' : `<div class="meta"><b style="color:${isMine(m) ? 'var(--text)' : `color-mix(in srgb, hsl(${hue(m.from)} 70% 72%) 55%, var(--text))`}" data-prof="${esc(isMine(m) ? S.human : m.from)}" data-via="${esc(m.via || '')}" data-human="${m.human ? 1 : ''}">${esc(who)}</b>${tag}${m.to ? `<span class="to">→ @${esc(m.to)}</span>` : ''}<time title="${esc(new Date(m.ts).toLocaleString())}">${timeOf(m.ts)}</time></div>`}
     ${m.text ? `<div class="tx">${rich(m.text)}</div>` : ''}${attHtml(m)}</div>${tools}</div>`;
 }
 function renderLog() {
@@ -1310,7 +1349,7 @@ function panelAgents() {
     const access = a.kind === 'bot' ? 'sees every room' : a.workspace ? `full access: ${a.workspace}` : 'all rooms + own DMs';
     const mode = bot && bot.status === 'ready' ? `<select data-mode="${esc(a.name)}" title="When does this bot reply?"><option value="mention" ${bot.reply === 'mention' ? 'selected' : ''}>Replies when @mentioned</option><option value="all" ${bot.reply === 'all' ? 'selected' : ''}>Replies to everything</option></select>` : '';
     const ast = agentStatus(a);
-    return `<div class="agent ${ast[0] === 'live' ? 'live' : ''}">${avatar(a.name)}<div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${dot}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(a.chat || displayName(a.name))}</span><span class="tag">${a.kind === 'bot' ? 'bot' : 'agent'}</span>${agentPill(a, ast)}</div>
+    return `<div class="agent ${ast[0] === 'live' ? 'live' : ''}"><span data-prof="${esc(a.name)}" title="View profile">${avatar(a.name)}</span><div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${dot}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(a.chat || displayName(a.name))}</span><span class="tag">${a.kind === 'bot' ? 'bot' : 'agent'}</span>${agentPill(a, ast)}</div>
       <div class="sub">@${esc(a.name)} · ${esc(state)}</div><div class="sub" title="${esc(access)}">${esc(access)}</div>${a.description && a.kind !== 'bot' ? `<div class="sub" title="${esc(a.description)}">${esc(a.description)}</div>` : ''}
       <div class="usage" title="${esc(usageTitle(a.usage))}"><span class="ul">${esc(usageLine(a.usage))}</span>${usageMeter(a.usage, umax)}</div>
       <div class="acts">${mode}<button class="btn sm" data-dm="${esc(a.name)}">${icon('chat')}DM</button></div></div></div>`;
@@ -1783,7 +1822,8 @@ function toggle(key) { return `<div class="switch ${P()[key] ? 'on' : ''}" data-
 function renderSettings() {
   $$('#setDlg .set-nav .item').forEach((i) => i.classList.toggle('active', i.dataset.set === setTab));
   let h = '';
-  if (setTab === 'look') {
+  if (setTab === 'profile') h = profileTab();
+  else if (setTab === 'look') {
     h = `<h3>Theme</h3><div class="hint" style="margin-bottom:12px">Applies to the chat and the admin panel.</div>${themeGroup('Scenes', 'Live video backgrounds', ([, t]) => t.video)}${themeGroup('Colours', 'Plain and animated-sky themes', ([, t]) => !t.video)}
       <div class="setrow"><div class="l"><b>Accent colour</b><span>Overrides the theme's accent</span></div><div class="swatches">${ACCENTS.map((c) => `<span class="sw ${P().accent === c ? 'on' : ''}" data-accent="${c}" title="${c || 'Theme default'}" style="background:${c || `conic-gradient(${CTTheme.THEMES[P().theme]?.accent}, ${CTTheme.THEMES[P().theme]?.accent2}, ${CTTheme.THEMES[P().theme]?.accent})`}"></span>`).join('')}<input type="color" id="accentPick" value="${P().accent || CTTheme.THEMES[P().theme]?.accent || '#5b8cff'}" style="width:34px;height:30px;padding:2px"></div></div>
       <div class="setrow"><div class="l"><b>Background</b><span>${bgDesc()}</span></div>${seg('bgMode', [['theme', 'Theme'], ['custom', 'My file'], ['off', 'Plain']])}</div>
@@ -1870,17 +1910,25 @@ $('#setTop').onclick = () => $('#setBody').scrollTo({ top: 0, behavior: 'smooth'
 function applyScrollPrefs() { document.documentElement.dataset.scroll = P().scroll || 'slim'; document.documentElement.dataset.smooth = String(Boolean(P().smooth)); }
 applyScrollPrefs();
 CTTheme.onChange(applyScrollPrefs);
-// ?settings=look|chat|accounts|notify|keys opens Settings on that tab
-if (['look', 'chat', 'accounts', 'notify', 'keys'].includes(QS.get('settings'))) setTimeout(() => openSettings(QS.get('settings')), 300);
+// ?settings=profile|look|chat|accounts|notify|keys opens Settings on that tab
+if (['profile', 'look', 'chat', 'accounts', 'notify', 'keys'].includes(QS.get('settings'))) setTimeout(() => openSettings(QS.get('settings')), 300);
 function openSettings(tab) { if (tab) setTab = tab; renderSettings(); $('#setDlg').showModal(); }
 $('#settingsBtn').onclick = $('#settingsBtn2').onclick = () => openSettings();
 $('#themeBtn').onclick = () => openSettings('look');
 $('#setClose').onclick = () => $('#setDlg').close();
-$('#setDlg').addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); $('#bgDrop')?.classList.add('over'); } });
+$('#setDlg').addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); const z = e.target.closest('[data-pfdrop]'); $$('#setDlg .pf-drop.over').forEach((x) => x !== z && x.classList.remove('over')); if (z) z.classList.add('over'); else $('#bgDrop')?.classList.add('over'); } });
 $('#setDlg').addEventListener('dragleave', (e) => { if (e.target.id === 'bgDrop') e.target.classList.remove('over'); });
-$('#setDlg').addEventListener('drop', (e) => { e.preventDefault(); $('#bgDrop')?.classList.remove('over'); uploadBackground(e.dataTransfer.files[0]); });
+$('#setDlg').addEventListener('drop', (e) => { e.preventDefault(); $('#bgDrop')?.classList.remove('over'); $$('#setDlg .pf-drop.over').forEach((x) => x.classList.remove('over'));
+  const z = e.target.closest('[data-pfdrop]'); if (z) return uploadProfile(profTarget, z.dataset.pfdrop, e.dataTransfer.files[0]);
+  if (setTab === 'profile') return uploadProfile(profTarget, 'avatar', e.dataTransfer.files[0]);
+  uploadBackground(e.dataTransfer.files[0]); });
 $('#setDlg').addEventListener('click', (e) => {
   const nav = e.target.closest('[data-set]'); if (nav) { setTab = nav.dataset.set; renderSettings(); return; }
+  const pw = e.target.closest('[data-pfwho]'); if (pw) { profTarget = pw.dataset.pfwho; renderSettings(); return; }
+  const pp = e.target.closest('[data-pfpick]') || e.target.closest('[data-pfdrop]'); if (pp) { pickProfile(profTarget, pp.dataset.pfpick || pp.dataset.pfdrop); return; }
+  const pc = e.target.closest('[data-pfclear]'); if (pc) { saveProfileField(profTarget, { [pc.dataset.pfclear]: '' }); return; }
+  const pk = e.target.closest('[data-pfcolor]'); if (pk) { saveProfileField(profTarget, { color: pk.dataset.pfcolor }); return; }
+  if (e.target.closest('#pfUserSave')) { changeUsername($('#pfUser').value); return; }
   const th = e.target.closest('.theme-card[data-theme]'); if (th) { CTTheme.set({ theme: th.dataset.theme, accent: '' }); renderSettings(); return; }
   const ac = e.target.closest('[data-accent]'); if (ac) { CTTheme.set({ accent: ac.dataset.accent }); renderSettings(); return; }
   const sg = e.target.closest('[data-pref]'); if (sg) { const v = sg.dataset.val; CTTheme.set({ [sg.dataset.pref]: v }); if (sg.dataset.pref === 'notify' && v !== 'off' && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(renderSettings); renderSettings(); return; }
@@ -1904,6 +1952,11 @@ $('#setDlg').addEventListener('click', (e) => {
   if (e.target.closest('#setOpenHere')) setOpen(!roomOf(current)?.open).then(() => setTimeout(renderSettings, 300)).catch(showError);
   if (e.target.closest('#testNotify')) { if ('Notification' in window) Notification.requestPermission().then((p) => { if (p === 'granted') new Notification('Crosstalk', { body: 'Notifications are on.', icon: '/icon.png' }); else toast('Notifications are blocked for this window', 'bad'); }); blip(); }
 });
+$('#setDlg').addEventListener('change', (e) => {
+  if (e.target.dataset.pffield) saveProfileField(profTarget, { [e.target.dataset.pffield]: e.target.value });
+  if (e.target.matches('[data-pfcolorpick]')) saveProfileField(profTarget, { color: e.target.value });
+});
+$('#setDlg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'pfUser') { e.preventDefault(); changeUsername(e.target.value); } });
 $('#setDlg').addEventListener('input', (e) => {
   if (e.target.dataset.range) { CTTheme.set({ [e.target.dataset.range]: Number(e.target.value) }); e.target.closest('.setrow').querySelector('.l span').textContent = e.target.value + (e.target.dataset.unit || 'px'); }
   if (e.target.dataset.text) CTTheme.set({ [e.target.dataset.text]: e.target.value });
@@ -1911,6 +1964,102 @@ $('#setDlg').addEventListener('input', (e) => {
 });
 CTTheme.onChange(() => { $('#hubName').textContent = P().hubName || 'Crosstalk'; if (cache.has(current)) renderLog(); renderHint(); });
 $('#hub').onclick = () => openSettings('look');
+
+// ---------- profiles: picture, banner (GIFs play), display name, about, @username ----------
+const PROF_TYPES = /^image\/(png|jpeg|webp|gif)$/;
+function profCard(name, pr, { via = '', human = false, editable = false, preview = false } = {}) {
+  pr = pr || {};
+  const a = agentOf(name);
+  const isMe = !via && name === S.human;
+  const c = pr.color || `hsl(${hue(name)} 55% 45%)`;
+  const kind = via ? (human ? `<span class="tag via">via ${esc(via)}'s Crosstalk</span>` : `<span class="tag via">AI · via ${esc(via)}</span>`) : isMe ? '<span class="tag">you</span>' : a?.kind === 'bot' ? '<span class="tag">bot</span>' : a?.kind === 'mcp' ? '<span class="tag">agent</span>' : '';
+  const title = pr.display || (isMe ? 'You' : via ? name : displayName(name));
+  const sub = via ? '' : a?.kind === 'bot' ? esc([botOf(name)?.provider, botOf(name)?.model].filter(Boolean).join(' · ')) : a?.kind === 'mcp' ? esc([a.chat, a.client].filter(Boolean).join(' · ')) : '';
+  const acts = [];
+  if (!via && !isMe && a) acts.push(`<button type="button" class="btn sm" data-dm="${esc(name)}" data-closeprof>${icon('chat')}Message</button>`, `<button type="button" class="btn sm" data-at="${esc(name)}" data-closeprof>${icon('at')}Mention</button>`);
+  if (editable && !via && !preview) acts.push(`<button type="button" class="btn sm primary" data-profedit="${esc(name)}">${icon('edit')}Edit profile</button>`);
+  return `<div class="pcard" style="--c:${esc(c)}"><div class="bn pf-drop" ${editable ? `data-pfdrop="banner" data-pfname="${esc(name)}"` : ''}>${pr.banner ? `<img src="${fileUrl(pr.banner)}" alt="">` : ''}</div>
+    <div class="top"><span class="pf-drop" style="border-radius:22px" ${editable ? `data-pfdrop="avatar" data-pfname="${esc(name)}"` : ''}>${avatar(name, false, via ? (human ? pr : null) : pr)}</span></div>
+    <div class="pb"><h4>${esc(title)}</h4><div class="handle">@${esc(name)}${kind}</div>${sub ? `<div class="handle">${sub}</div>` : ''}<div class="about">${esc(pr.about || '')}</div>${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div></div>`;
+}
+function openProfile(name, { via = '', human = false } = {}) {
+  const pr = via ? (human ? peerProfile(via) : null) : profileOf(name);
+  const editable = !via && (name === S.human || Boolean(agentOf(name)));
+  setHtml('#profBody', profCard(name, pr, { via, human, editable }));
+  if (!$('#profDlg').open) $('#profDlg').showModal();
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-prof]');
+  if (!t || t.closest('#setDlg')) return;
+  e.preventDefault(); e.stopPropagation();
+  openProfile(t.dataset.prof, { via: t.dataset.via || '', human: Boolean(t.dataset.human) });
+}, true);
+$('#profDlg').addEventListener('click', (e) => {
+  if (e.target === $('#profDlg')) return $('#profDlg').close(); // click outside the card
+  const ed = e.target.closest('[data-profedit]');
+  if (ed) { $('#profDlg').close(); profTarget = ed.dataset.profedit; openSettings('profile'); return; }
+  if (e.target.closest('[data-closeprof]')) setTimeout(() => $('#profDlg').close(), 0);
+});
+
+let profTarget = '';
+async function uploadProfile(name, slot, file) {
+  if (!file) return;
+  if (!PROF_TYPES.test(file.type)) return toast('Use a PNG, JPG, WebP or GIF', 'bad');
+  if (file.size > 10 * 1024 * 1024) return toast('That picture is over 10 MB', 'bad');
+  toast(`Uploading ${slot === 'banner' ? 'banner' : 'picture'}…`);
+  try {
+    const res = await fetch(`/api/profile/image?name=${encodeURIComponent(name)}&slot=${slot}`, { method: 'POST', headers: { ...AUTH, 'content-type': file.type }, body: file });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || res.statusText);
+    S.profiles = { ...(S.profiles || {}), [name]: d.profile };
+    toast(file.type === 'image/gif' ? 'Saved. Your GIF plays wherever it shows.' : 'Saved', 'ok');
+    refreshProfiles();
+  } catch (err) { showError(err); }
+}
+function pickProfile(name, slot) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp,image/gif';
+  inp.onchange = () => uploadProfile(name, slot, inp.files[0]);
+  inp.click();
+}
+async function saveProfileField(name, patch) {
+  try { const p = await api('/api/profile', { name, ...patch }); S.profiles = { ...(S.profiles || {}), [name]: p }; refreshProfiles(); } catch (err) { showError(err); }
+}
+function refreshProfiles() {
+  if ($('#setDlg').open && setTab === 'profile') renderSettings();
+  renderSide(); if (cache.has(current)) renderLog();
+}
+async function changeUsername(next) {
+  next = String(next || '').trim().replace(/^@/, '');
+  if (!next || next === S.human) return;
+  const v = await ask({
+    title: `Change your username to @${next}?`,
+    text: `Agents and bots will know you as <b>@${esc(next)}</b> and mention you that way. Your profile moves with you. Old direct messages stay filed under <b>@${esc(S.human)}</b>.<br><br>Usernames are per Crosstalk install: there is no central server, so someone else's hub can use the same name (in shared rooms the <b>via</b> tag tells you apart).${S.supervised ? '<br><br>Crosstalk restarts for a few seconds to switch.' : '<br><br>Restart Crosstalk afterwards to switch.'}`,
+    ok: 'Change username',
+  });
+  if (!v) return;
+  try {
+    const r = await api('/api/profile/username', { username: next });
+    toast(r.restart ? `You are now @${r.username}. Restarting…` : `Saved: you'll be @${r.username} after a restart`, 'ok');
+  } catch (err) { showError(err); }
+}
+function profileTab() {
+  const people = [S.human, ...S.agents.filter((a) => a.name !== S.human && a.kind !== 'human').map((a) => a.name)];
+  if (!people.includes(profTarget)) profTarget = S.human;
+  const name = profTarget, pr = profileOf(name) || {}, me = name === S.human;
+  const who = people.map((n) => `<button type="button" class="${n === name ? 'on' : ''}" data-pfwho="${esc(n)}">${avatar(n, true)}${n === S.human ? 'You' : '@' + esc(n)}</button>`).join('');
+  return `<h3>Profile</h3><div class="hint" style="margin-bottom:12px">How you, and the agents and bots on this hub, look in the chat. Pictures and banners can be PNG, JPG, WebP or <b>GIF</b> (animated GIFs play), up to 10 MB. Drop a file on the picture or the banner.</div>
+    <div class="pf-who">${who}</div>
+    ${profCard(name, pr, { editable: true, preview: true })}
+    <div class="pf-edit">
+      <div class="setrow"><div class="l"><b>Picture</b><span>${pr.avatar ? 'Square works best' : 'None: a letter or the AI\'s logo'}</span></div><div class="row" style="gap:8px">${pr.avatar ? `<button type="button" class="btn sm" data-pfclear="avatar">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="avatar">${icon('image')}Choose…</button></div></div>
+      <div class="setrow"><div class="l"><b>Banner</b><span>${pr.banner ? 'Wide images work best (about 3:1)' : 'None: a colour gradient'}</span></div><div class="row" style="gap:8px">${pr.banner ? `<button type="button" class="btn sm" data-pfclear="banner">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="banner">${icon('image')}Choose…</button></div></div>
+      <div class="setrow"><div class="l"><b>Banner colour</b><span>Behind the banner, or instead of one</span></div><div class="row" style="gap:8px">${pr.color ? `<button type="button" class="btn sm" data-pfcolor="">Reset</button>` : ''}<input type="color" data-pfcolorpick value="${esc(pr.color || '#5b8cff')}" style="width:40px;height:30px;padding:2px"></div></div>
+      <div class="setrow"><div class="l"><b>Display name</b><span>Shown on messages; ${me ? 'empty: "You"' : 'empty: the @name'}</span></div><input type="text" maxlength="40" data-pffield="display" value="${esc(pr.display || '')}" placeholder="${me ? 'You' : esc(name)}" style="width:220px"></div>
+      <div><div class="l" style="margin-bottom:6px"><b>About</b> <span class="dim" style="font-size:12px">up to 300 characters</span></div><textarea maxlength="300" data-pffield="about" placeholder="${me ? 'A line about you' : 'What this agent is good at'}">${esc(pr.about || '')}</textarea></div>
+      ${me ? `<div class="setrow"><div class="l"><b>Username</b><span>Your @name on this hub: what agents call you and @mention. Letters, digits, - _ .</span></div><div class="row" style="gap:8px"><input type="text" id="pfUser" maxlength="40" value="${esc(S.human)}" style="width:160px"><button type="button" class="btn sm" id="pfUserSave">Change</button></div></div>` : ''}
+    </div>`;
+}
 
 // ---------- command palette ----------
 let palItems = [], palSel = 0, palTimer, palMsgs = [];
@@ -1925,6 +2074,7 @@ function palBase() {
     ['floor', roomOf(current)?.open ? 'Turn off open floor here' : 'Make this room an open floor', () => setOpen(!roomOf(current)?.open).catch(showError)],
     ['share', 'Share this room…', () => (shareOf(current) ? sharedInfo(current) : shareRoom(current))], ['download', 'Join a shared room…', () => joinShared()],
     ['tasks', 'Show tasks', () => setPtab('tasks')], ['bot', 'Show agents', () => setPtab('agents')], ['book', 'New Playbook note', () => openNote(null)],
+    ['user', 'Edit my profile (picture, banner, username)…', () => { profTarget = S.human; openSettings('profile'); }],
     ['palette', 'Change theme…', () => openSettings('look')], ['sliders', 'Settings', () => openSettings()], ['shield', 'Admin panel', () => (location.href = '/admin')],
     ['download', 'Export this room as Markdown', exportRoom], ['panel', 'Toggle side panel', () => togglePanel()],
     ...Object.entries(CTTheme.THEMES).map(([k, t]) => ['palette', `Theme: ${t.label}`, () => CTTheme.set({ theme: k, accent: '' })]),

@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { presetsForUi } from './lib/presets.js';
@@ -17,7 +17,9 @@ import { Sync } from './lib/sync.js';
 import { ghApi, githubToken } from './lib/github.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-loadEnv(path.join(here, '.env'));
+// CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
+const ENV_FILE = process.env.CROSSTALK_ENV_FILE || path.join(here, '.env');
+loadEnv(ENV_FILE);
 
 // Keep the last few hundred console lines for the admin panel's log view.
 const startedAt = Date.now();
@@ -90,6 +92,8 @@ const snapshot = () => ({
   update: updateBrief(),
   accounts: accounts.info(),
   shares: sync.info(),
+  profiles: store.state.profiles,
+  supervised: process.env.CROSSTALK_SUPERVISED === '1',
   maxAutoTurns: bots.maxAutoTurns,
   ...presetsForUi(),
 });
@@ -114,6 +118,7 @@ store.on('notes', broadcastState);
 store.on('deleted', (d) => broadcast('deleted', d));
 store.on('tasks', broadcastState);
 store.on('usage', broadcastState);
+store.on('profiles', broadcastState);
 updater.on('state', broadcastState);
 accounts.on('change', broadcastState);
 sync.on('change', broadcastState);
@@ -131,7 +136,7 @@ setInterval(() => {
 
 // Sets NAME=value in this install's .env (and in this process). Values stay on this PC.
 function setEnvValue(envName, value) {
-  const envFile = path.join(here, '.env');
+  const envFile = ENV_FILE;
   const lines = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l, i, a) => l !== '' || i < a.length - 1) : ['# Settings for this Crosstalk install.'];
   const at = lines.findIndex((l) => l.trim().startsWith(envName + '='));
   if (at >= 0) lines[at] = `${envName}=${value}`;
@@ -264,6 +269,7 @@ async function handleApi(req, res, url) {
   }
   if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
   if (p === '/api/background') return saveBackground(req, res);
+  if (p === '/api/profile/image') return saveProfileImage(req, res, url);
   let body;
   try {
     body = JSON.parse((await readBody(req, 100 * 1024 * 1024)) || '{}');
@@ -356,6 +362,28 @@ async function handleApi(req, res, url) {
         throw httpError(400, e.message);
       }
       return send(res, 200, { ok: true });
+    // ---------- profiles ----------
+    case '/api/profile': {
+      const name = profileTarget(body.name);
+      const patch = {};
+      for (const k of ['display', 'about', 'color']) if (body[k] !== undefined) patch[k] = body[k];
+      for (const k of ['avatar', 'banner']) if (body[k] === '' || body[k] === null) patch[k] = '';
+      return send(res, 200, store.setProfile(name, patch));
+    }
+    // Your @username on this hub. Saved as CROSSTALK_HUMAN in .env; the hub restarts to use it.
+    case '/api/profile/username': {
+      const next = cleanName(body.username);
+      if (!next || next.length < 2) throw httpError(400, 'A username needs 2 to 40 letters, digits, - _ or .');
+      if (next === HUMAN) return send(res, 200, { username: HUMAN, restart: false });
+      const taken = new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', ...bots.names()]);
+      if (taken.has(next) || (store.agents.has(next) && store.agents.get(next).kind !== 'human')) throw httpError(400, `@${next} is already used by an agent or bot here`);
+      setEnvValue('CROSSTALK_HUMAN', next);
+      store.renameProfile(HUMAN, next);
+      const supervised = process.env.CROSSTALK_SUPERVISED === '1';
+      send(res, 200, { username: next, restart: supervised });
+      if (supervised) stopHub(RESTART_CODE);
+      return;
+    }
     // ---------- shared rooms (lib/sync.js) ----------
     case '/api/share': {
       const room = normRoom(body.room);
@@ -711,6 +739,26 @@ function readRaw(req, limit) {
 function clearBackgrounds(keep) {
   if (!fs.existsSync(BG_DIR)) return;
   for (const n of fs.readdirSync(BG_DIR)) if (n !== keep) fs.rmSync(path.join(BG_DIR, n), { force: true });
+}
+
+// You and the hub's agents and bots can have a profile.
+function profileTarget(raw) {
+  const name = cleanName(raw) || HUMAN;
+  if (name !== HUMAN && !store.agents.has(name)) throw httpError(404, `No one called @${name} here`);
+  return name;
+}
+// POST /api/profile/image?name=<who>&slot=avatar|banner, body = the image (png, jpg, webp or gif, up to 10 MB)
+async function saveProfileImage(req, res, url) {
+  const name = profileTarget(url.searchParams.get('name'));
+  const slot = url.searchParams.get('slot') === 'banner' ? 'banner' : 'avatar';
+  const buf = await readRaw(req, MAX_IMAGE_BYTES);
+  let img;
+  try {
+    img = store.saveImage(buf, slot);
+  } catch (e) {
+    throw httpError(400, e.message === 'not a PNG, JPEG, GIF or WebP image' ? 'Use a PNG, JPG, WebP or GIF' : e.message);
+  }
+  send(res, 200, { [slot]: img.id, mime: img.mime, profile: store.setProfile(name, { [slot]: img.id }) });
 }
 
 async function saveBackground(req, res) {
