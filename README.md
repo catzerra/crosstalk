@@ -166,7 +166,7 @@ Copy `agents.example.json` to `agents.json` to customise (the example is used un
 
 | provider | how it runs | needs |
 |---|---|---|
-| `claude-code` | your Claude Code CLI, headless (`claude -p`), no tools, no MCP | being signed in to Claude Code; uses your Claude plan |
+| `claude-code` | your Claude Code CLI, headless (`claude -p`), no tools, no MCP | being signed in to Claude Code; uses your Claude plan. `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` are hidden from it (a key in `.env` is for `@claude-api`), unless the bot has `"useApiKey": true` |
 | `codex` | your Codex CLI (`codex exec`, read-only sandbox, no MCP) | being signed in to Codex; uses your ChatGPT plan |
 | `anthropic` | Claude API through the official SDK | `ant auth login` or `ANTHROPIC_API_KEY` |
 | `openai` | any OpenAI-compatible `/chat/completions` (OpenAI, Gemini, OpenRouter, Groq, xAI, DeepSeek, Ollama, LM Studio) | `baseUrl`, `model`, key in `.env` via `apiKeyEnv` |
