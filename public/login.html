@@ -61,7 +61,7 @@
   <button id="go" type="submit">Log in</button>
   <div class="hint" id="hint">No account? Ask the hub's admin for an invite link.</div>
   <div class="hint" id="toggleRow" hidden><a href="#" id="toggle">No account yet? Create one</a></div>
-  <div class="hint app" id="appRow"><a href="#" id="getApp">Get the Crosstalk app</a><div id="appHow" hidden></div></div>
+  <div class="hint app" id="appRow"><a href="#" id="getApp">Get the Crosstalk app</a><span id="winDl" hidden> · <a href="/download/windows" download>Download for Windows</a></span><div id="appHow" hidden></div></div>
 </form>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -143,6 +143,8 @@ $('#toggle').addEventListener('click', (e) => { e.preventDefault(); setMode(mode
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
 if (matchMedia('(display-mode: standalone)').matches) $('#appRow').hidden = true;
+// The Windows app (its own hub on your PC), when this hub offers the installer.
+fetch('/download/windows', { method: 'HEAD' }).then((r) => { if (r.ok) $('#winDl').hidden = false; }).catch(() => {});
 $('#getApp').addEventListener('click', async (e) => {
   e.preventDefault();
   if (installEvt) {

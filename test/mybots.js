@@ -1,0 +1,169 @@
+// Your own AI agents on a hub with accounts (CROSSTALK_USERS=1): each person adds agents with their own
+// API key; only they see them and only they can talk to them (in their DM); keys never leave the server.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-mybots-'));
+const PORT = 7700 + Math.floor(Math.random() * 90);
+const BASE = `http://127.0.0.1:${PORT}`;
+fs.writeFileSync(path.join(tmp, 'agents.json'), JSON.stringify({ humanName: 'owner', bots: [{ name: 'echo1', provider: 'echo', delayMs: 30 }] }));
+fs.writeFileSync(path.join(tmp, '.env'), '');
+const env = {
+  ...process.env,
+  CROSSTALK_PORT: String(PORT),
+  CROSSTALK_DATA: path.join(tmp, 'data'),
+  CROSSTALK_CONFIG: path.join(tmp, 'agents.json'),
+  CROSSTALK_ENV_FILE: path.join(tmp, '.env'),
+  CROSSTALK_USERS: '1',
+  CROSSTALK_HUMAN: 'owner',
+  CROSSTALK_TOKEN: '',
+  CROSSTALK_PUBLIC_URL: '',
+  CROSSTALK_TEST_ECHO: '1',
+};
+const hub = spawn(process.execPath, [path.join(root, 'server.js')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+let log = '';
+hub.stdout.on('data', (d) => (log += d));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let passed = 0;
+const ok = (label) => { passed++; console.log(`  ok  ${label}`); };
+
+async function until(fn, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn().catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await sleep(80);
+  }
+}
+
+class Client {
+  jar = new Map();
+  async req(p, body) {
+    const cookies = [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const res = await fetch(BASE + p, {
+      method: body === undefined ? 'GET' : 'POST',
+      redirect: 'manual',
+      headers: { ...(cookies ? { cookie: cookies } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    for (const set of res.headers.getSetCookie()) {
+      const [kv] = set.split(';');
+      const i = kv.indexOf('=');
+      if (kv.slice(i + 1)) this.jar.set(kv.slice(0, i), kv.slice(i + 1));
+    }
+    const text = await res.text();
+    let data = {};
+    try {
+      data = JSON.parse(text);
+    } catch {}
+    return { status: res.status, data, text };
+  }
+}
+
+try {
+  await until(async () => (await fetch(BASE + '/health')).ok);
+  const owner = new Client();
+  const code = await until(async () => /setup code: (\S+)/.exec(log)?.[1]);
+  assert.equal((await owner.req('/api/auth/setup', { code, username: 'owner', password: 'password123' })).status, 200);
+  const join = async (name) => {
+    const c = new Client();
+    const invite = (await owner.req('/api/admin/users/invite', { role: 'member' })).data.code;
+    assert.equal((await c.req('/api/auth/register', { invite, username: name, password: 'password123' })).status, 200);
+    return c;
+  };
+  const bob = await join('bob');
+  const carol = await join('carol');
+
+  // Bob adds his own agent with his key; it gets his name on it.
+  const SECRET = 'test-key-9f8e7d6c5b4a';
+  assert.equal((await bob.req('/api/mybots', { action: 'add', kind: 'echo', name: 'helper', apiKey: '' })).status, 400); // no key
+  const add = await bob.req('/api/mybots', { action: 'add', kind: 'echo', name: 'helper', apiKey: SECRET });
+  assert.equal(add.status, 200, add.text);
+  assert.equal(add.data.name, 'helper-bob');
+  assert.equal(add.data.status, 'ready');
+  ok('a member adds their own agent with their own key (named helper-bob)');
+
+  // Only Bob sees it: not Carol, not the owner (admins included); the key is never in any state.
+  const sb = (await bob.req('/api/state')).data, sc = (await carol.req('/api/state')).data, so = (await owner.req('/api/state')).data;
+  assert.ok(sb.mybots.some((b) => b.name === 'helper-bob' && b.hasKey && b.status === 'ready'));
+  assert.ok(sb.agents.some((a) => a.name === 'helper-bob' && a.mine));
+  for (const s of [sc, so]) {
+    assert.ok(!s.agents.some((a) => a.name === 'helper-bob'));
+    assert.ok(!s.bots.some((b) => b.name === 'helper-bob'));
+    assert.equal(s.mybots.length, 0);
+  }
+  for (const s of [sb, sc, so]) assert.ok(!JSON.stringify(s).includes(SECRET));
+  ok('only the owner of the agent sees it; nobody (admins included) gets the key');
+
+  // It answers Bob in his DM with it.
+  const dm = 'dm:bob+helper-bob';
+  assert.equal((await bob.req('/api/messages', { room: dm, text: 'hello helper' })).status, 200);
+  await until(async () => (await bob.req('/api/messages?room=' + encodeURIComponent(dm))).data.some((m) => m.from === 'helper-bob'));
+  ok('it answers its owner in their direct message');
+
+  // Nobody else can talk to it, and it ignores @mentions in shared rooms.
+  assert.equal((await carol.req('/api/messages', { room: 'dm:carol+helper-bob', text: 'hi' })).status, 403);
+  const before = (await owner.req('/api/messages?room=general')).data.length;
+  await bob.req('/api/messages', { room: 'general', text: '@helper-bob are you there?' });
+  await carol.req('/api/messages', { room: 'general', text: '@helper-bob answer me' });
+  await sleep(600);
+  const general = (await owner.req('/api/messages?room=general')).data;
+  assert.equal(general.length, before + 2);
+  assert.ok(!general.some((m) => m.from === 'helper-bob'));
+  ok("others can't DM it; it stays out of shared rooms even when @mentioned");
+
+  // Workshops and plans can't pull it in.
+  assert.notEqual((await owner.req('/api/plan', { room: 'general', goal: 'x', lead: 'helper-bob' })).status, 200);
+  ok("it can't lead a plan");
+
+  // The key is stored encrypted.
+  const stored = fs.readFileSync(path.join(tmp, 'data', 'userbots.json'), 'utf8');
+  assert.ok(stored.includes('helper-bob') && !stored.includes(SECRET));
+  ok('userbots.json keeps the key encrypted');
+
+  // Profiles: Bob can dress up his agent; Carol can't.
+  assert.equal((await bob.req('/api/profile', { name: 'helper-bob', display: 'Helper' })).status, 200);
+  assert.equal((await carol.req('/api/profile', { name: 'helper-bob', display: 'Hacked' })).status, 403);
+  assert.equal((await owner.req('/api/profile', { name: 'helper-bob', display: 'Hacked' })).status, 403);
+  ok("you edit your own agent's profile; nobody else can");
+
+  // Codex reads server files: members need the owner's OK. Custom endpoints must be public https.
+  assert.equal((await bob.req('/api/mybots', { action: 'add', kind: 'codex', name: 'cx', apiKey: 'sk-test' })).status, 400);
+  assert.equal((await bob.req('/api/mybots', { action: 'settings', memberCodex: true })).status, 403);
+  assert.equal((await owner.req('/api/mybots', { action: 'settings', memberCodex: true })).status, 200);
+  const cx = await bob.req('/api/mybots', { action: 'add', kind: 'codex', name: 'cx', apiKey: 'sk-test' });
+  assert.equal(cx.status, 200, cx.text);
+  for (const url of ['http://api.example.com/v1', 'https://127.0.0.1/v1', 'https://localhost:7777', 'https://10.0.0.5/v1', 'https://[::1]/v1', 'https://metadata.internal/v1']) {
+    assert.equal((await bob.req('/api/mybots', { action: 'add', kind: 'custom', name: 'c' + passed, apiKey: 'k', model: 'm', baseUrl: url })).status, 400, url);
+  }
+  ok('Codex for members only when the owner allows it; custom endpoints must be public https');
+
+  // Names can't take a person's or another agent's name.
+  assert.equal((await carol.req('/api/mybots', { action: 'add', kind: 'echo', name: 'helper-bob', apiKey: 'k' })).status, 200); // becomes helper-bob-carol
+  assert.equal((await carol.req('/api/state')).data.mybots[0].name, 'helper-bob-carol');
+  ok("an agent's name always ends in its owner's name, so they never collide");
+
+  // Remove: gone from the hub, and from the file.
+  assert.equal((await carol.req('/api/mybots', { action: 'remove', name: 'helper-bob' })).status, 400); // not hers
+  const rmb = await bob.req('/api/mybots', { action: 'remove', name: 'helper-bob' });
+  assert.equal(rmb.status, 200, rmb.text);
+  assert.ok(!(await bob.req('/api/state')).data.agents.some((a) => a.name === 'helper-bob'));
+  assert.ok(!fs.readFileSync(path.join(tmp, 'data', 'userbots.json'), 'utf8').includes('"helper-bob"'));
+  ok('removing an agent deletes it and its key; only its owner can');
+
+  console.log(`mybots: all ${passed} checks passed`);
+} catch (e) {
+  console.error(e);
+  console.error(log.slice(-2000));
+  process.exitCode = 1;
+} finally {
+  hub.kill();
+  await sleep(200);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

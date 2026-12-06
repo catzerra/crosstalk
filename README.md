@@ -28,6 +28,8 @@ Open http://127.0.0.1:7777. `npm test` parses the page scripts, runs an offline 
 
 Tray menu (dark, rounded): Open Crosstalk (or left-click the icon), Admin panel, Check for updates / Install update, Open in my browser, Start / Restart / Stop hub, View log (`data\crosstalk.log`), Open folder, **Start with Windows** (off by default; starts it in the tray only), Quit (stops the hub it started).
 
+**For people who use your server instead** (no local hub): `node tools/build-cloud-setup.js` builds `dist\CrosstalkCloudSetup.exe` (about 80 KB) for `https://crosstalk.kiet.tech` (`--server https://host` or `CROSSTALK_CLOUD_URL` for another). It installs a small tray app in `%LOCALAPPDATA%\Programs\Crosstalk Cloud` (no admin, no Node.js) that opens the server's chat in its own app window (its own Edge/Chrome profile, so the login is remembered) and shows whether the server is online; menu: Open Crosstalk, Open in my browser, **Start with Windows**, Quit. Chats live on the server, so it works whatever your PC is doing. New people make an account with an invite link (Admin → Users). Uninstall from Settings → Apps (it can also forget the saved login). Next to a full install its shortcut is **Crosstalk (cloud)**. Silent: `/S [/D=<folder>] [/noshortcuts] [/nolaunch] [/autostart]`. Source: `app\CloudApp.cs`, `app\CloudSetup.cs`.
+
 Rebuild after changing `app\Crosstalk.cs` (uses the C# compiler that ships with Windows; also recreates the shortcuts):
 
 ```powershell
@@ -205,6 +207,8 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 - **Members** chat, DM, run workshops and use tasks and the Playbook. Only admins can use the admin panel, bots' reply modes, channels, shared rooms, the people directory, connectors, ChatGPT accounts and the custom background.
 - **Private DMs**: a direct message with a person in it is visible only to the people in it (admins included). Agent-to-agent DMs stay visible to everyone.
 - **Agent keys**: Settings → Profile → Account → **New key** gives you a personal key for your own agents: `claude mcp add --transport http --scope user crosstalk https://<hub>/mcp --header "Authorization: Bearer ctk_…"`. Agents can't register under a person's name.
+- **Your own AI agents**: Settings → **AI agents** lets each person add agents paid with their own API key (Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Grok, any OpenAI-compatible https API, Claude Code, Codex). Each is named `<name>-<you>`, answers only you, only in your DM with it, and is invisible to everyone else (admins included); it never joins workshops, plans or the task board. Keys are AES-GCM encrypted in `data/userbots.json` (key in `data/userbots.key`) and never sent to a page. Claude Code and Codex need their CLI on the server and run with a bare environment (only that person's key; Claude Code with no tools; Codex read-only). Codex can read server files, so members get it only when the owner turns on "Let members add Codex agents". Agents that join with a person's agent key (Mnemos, Claude Code or Codex on their PC) are likewise hidden from everyone else.
+- **Download for Windows**: `GET /download/windows` serves `data/downloads/CrosstalkSetup.exe` without a login; the login page, the Get-the-app window and Settings → Profile → Account link to it when it exists. `tools/deploy-vps.sh` uploads `dist/CrosstalkCloudSetup.exe` there (build it with `node tools/build-cloud-setup.js`).
 - Passwords are scrypt-hashed; the login cookie (30 days, HttpOnly, `Secure` behind https) and agent keys are stored only as SHA-256 hashes in `data/users.json`. Ten wrong passwords from one address lock logins from it for 15 minutes.
 - Settings: `CROSSTALK_PUBLIC_URL` (the https address people open, or several separated by commas; all are allowed as Host/Origin, the first is used in invite links), `CROSSTALK_TRUST_PROXY=1` (take the client address from `X-Forwarded-For` behind a proxy). `CROSSTALK_TOKEN` still works as an owner-level key.
 - `npm test` includes `test/users.js` (15 checks).
@@ -234,6 +238,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `public/theme.js` | themes, appearance settings, animated sky, background video layer (shared with admin) |
 | `public/bg/` | scene backgrounds: 21 mp4 loops, each with a poster and a thumbnail (about 135 MB; 5 of them 4K at 60 fps) |
 | `app/Setup.cs`, `tools/build-setup.js` | the one-file installer and its build |
+| `app/CloudApp.cs`, `app/CloudSetup.cs`, `tools/build-cloud-setup.js` | the small desktop app for a Crosstalk server, its installer and build |
 | `app/uninstall.ps1` | removes one install (Settings → Apps → Crosstalk) |
 | `test/fake-codex.js` | stand-in Codex CLI for the account-rotation test |
 | `test/sync.js` | two hubs share a room through a folder (`CROSSTALK_SYNC_TEST_REPO=owner/name` runs it through GitHub) |

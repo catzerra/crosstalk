@@ -18,6 +18,7 @@ import { publish, publishConfig, initKey } from './lib/publish.js';
 import { Sync } from './lib/sync.js';
 import { ghApi, githubToken } from './lib/github.js';
 import { Users } from './lib/users.js';
+import { UserBots, KINDS as BOT_KINDS } from './lib/userbots.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
@@ -111,7 +112,7 @@ const connectorInfo = () => ({
   connectors: connectors.list(),
   bots: [
     ...[...bots.bots.values()]
-      .filter((b) => b.provider === 'claude-code' || b.provider === 'codex')
+      .filter((b) => !b.owner && (b.provider === 'claude-code' || b.provider === 'codex'))
       .map((b) => ({ name: b.name, kind: 'bot', provider: b.provider, status: b.status, connectors: connectors.forBot(b.name) })),
     ...store
       .listAgents()
@@ -120,6 +121,23 @@ const connectorInfo = () => ({
   ],
 });
 await bots.init();
+// Hubs with accounts: each person's own AI agents (their API keys), and who owns which agent.
+const userBots = USERS_MODE ? new UserBots(DATA, bots) : null;
+// An agent that belongs to one person: a bot they added, or an agent that joined with their agent key.
+const agentOwner = (n) => userBots?.ownerOf(n) ?? users?.agentOwner(n) ?? null;
+// Agents a person must not see: everyone else's own agents.
+const hiddenFrom = (viewerName) => {
+  const out = new Set();
+  if (!USERS_MODE) return out;
+  for (const a of store.listAgents()) {
+    const o = a.kind === 'human' ? null : agentOwner(a.name);
+    if (o && o !== viewerName) out.add(a.name);
+  }
+  return out;
+};
+bots.canSee = (name, room) => canSeeRoom({ name }, room);
+bots.hiddenFrom = hiddenFrom;
+if (userBots) await userBots.loadAll();
 const sync = new Sync(store, DATA, { human: HUMAN });
 const updater = new Updater({
   root: here,
@@ -134,6 +152,7 @@ const mcp = new Mcp(store, {
   localImages: !USERS_MODE,
 });
 const gateway = new Gateway(connectors, pkg.version);
+mcp.hiddenFor = hiddenFrom;
 mcp.connectors = connectors;
 mcp.gateway = gateway;
 
@@ -155,10 +174,20 @@ const snapshot = (viewer = null) => {
     human: viewer?.name ?? HUMAN,
     role: viewer?.role ?? 'admin',
     users: USERS_MODE,
+    windowsDownload: fs.existsSync(WIN_SETUP),
     owner: USERS_MODE ? HUMAN : null,
     roles: USERS_MODE ? Object.fromEntries(users.list().map((u) => [u.username, u.role])) : null,
     rooms: base.rooms.filter((r) => canSeeRoom(viewer, r.name)),
   };
+  if (USERS_MODE && viewer) {
+    // Everyone sees only their own AI agents (plus the hub's shared ones), admins and the owner included.
+    const hide = hiddenFrom(viewer.name);
+    out.agents = base.agents.filter((a) => !hide.has(a.name)).map((a) => (agentOwner(a.name) === viewer.name ? { ...a, mine: true } : a));
+    out.bots = base.bots.filter((b) => !hide.has(b.name));
+    out.mybots = userBots.list(viewer.name);
+    out.botKinds = Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, { label: v.label, model: v.model, keyHint: v.keyHint, custom: Boolean(v.custom), cli: Boolean(v.cli), risky: Boolean(v.risky) }]));
+    out.botSettings = userBots.settings;
+  }
   if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
   // Members: only what's in conversations they can see, and none of the hub's admin details
   // (ChatGPT account folders, share invite codes, agents' folders on disk, the people directory).
@@ -169,7 +198,7 @@ const snapshot = (viewer = null) => {
     notes: base.notes.filter((n) => see(n.room)),
     workshops: base.workshops.filter(see),
     workshopInfo: base.workshopInfo.filter((w) => see(w.room)),
-    agents: base.agents.map((a) => ({ ...a, workspace: '', rooms: (a.rooms ?? []).filter(see) })),
+    agents: out.agents.map((a) => ({ ...a, workspace: '', rooms: (a.rooms ?? []).filter(see) })),
     accounts: { ...base.accounts, codex: [] },
     shares: [],
     people: { configured: false },
@@ -602,7 +631,8 @@ async function handleApi(req, res, url, me) {
     // People: your circle's directory (lib/sync.js) plus the agents and bots on this hub.
     if (p === '/api/people') {
       const q = String(url.searchParams.get('q') ?? '').trim().toLowerCase().replace(/@/g, '');
-      const agents = store.listAgents().filter((a) => a.kind !== 'human' && (!q || a.name.includes(q) || String(store.profileOf(a.name)?.display ?? '').toLowerCase().includes(q))).map((a) => ({ name: a.name, kind: a.kind, display: store.profileOf(a.name)?.display || '' }));
+      const hide = hiddenFrom(ME);
+      const agents = store.listAgents().filter((a) => a.kind !== 'human' && !hide.has(a.name) && (!q || a.name.includes(q) || String(store.profileOf(a.name)?.display ?? '').toLowerCase().includes(q))).map((a) => ({ name: a.name, kind: a.kind, display: store.profileOf(a.name)?.display || '' }));
       const info = sync.dirInfo();
       if (!info.configured) return send(res, 200, { ...info, people: [], agents });
       try {
@@ -655,6 +685,8 @@ async function handleApi(req, res, url, me) {
       // You can write only in conversations you can see (not in other people's DMs).
       if (!canSeeRoom(me, room)) throw httpError(403, 'That conversation is private');
       if (USERS_MODE && room.startsWith('dm:') && !room.slice(3).split('+').includes(ME)) throw httpError(403, 'You can only write in your own direct messages');
+      // Someone else's own AI agents can't be messaged (or mentioned into answering) by you.
+      if (USERS_MODE && room.startsWith('dm:') && room.slice(3).split('+').some((n) => hiddenFrom(ME).has(n))) throw httpError(403, 'That AI agent belongs to someone else');
       const to = body.to ? cleanName(body.to) : null;
       store.touchAgent(ME);
       return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments }));
@@ -762,6 +794,29 @@ async function handleApi(req, res, url, me) {
         throw httpError(400, e.message);
       }
       return send(res, 200, { ok: true });
+    // ---------- your own AI agents (hubs with accounts) ----------
+    case '/api/mybots': {
+      if (!USERS_MODE) throw httpError(400, 'Your own AI agents need a hub with accounts');
+      const isOwner = ME === HUMAN;
+      if (body.action === 'add') {
+        const taken = (n) => store.agents.has(n) || bots.bots.has(n) || isPerson(n) || users.agentOwner(n) || [SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', 'admin'].includes(n);
+        const r = await userBots.add(ME, body, { taken, isOwner }).catch((e) => { throw httpError(400, e.message); });
+        broadcastState();
+        return send(res, 200, r);
+      }
+      if (body.action === 'remove') {
+        try400(() => userBots.remove(ME, cleanName(body.name)));
+        broadcastState();
+        return send(res, 200, { ok: true });
+      }
+      if (body.action === 'settings') {
+        if (!isOwner) throw httpError(403, 'Only the hub owner can change that');
+        const r = userBots.setSettings({ memberCodex: body.memberCodex === true });
+        broadcastState();
+        return send(res, 200, r);
+      }
+      throw httpError(400, 'Unknown action');
+    }
     // ---------- profiles ----------
     case '/api/profile': {
       const name = profileTarget(body.name, me);
@@ -774,13 +829,14 @@ async function handleApi(req, res, url, me) {
     case '/api/profile/username': {
       let next = cleanName(body.username);
       if (USERS_MODE) next = try400(() => Users.checkName(body.username, { owner: ME === HUMAN })); // owner: anything (1-40); others 3-30
-      else if (!next || next.length < 2) throw httpError(400, 'A username needs 2 to 40 letters, digits, - _ or .');
+      else if (!next) throw httpError(400, 'A username needs 1 to 40 letters, digits, - _ or .'); // your own hub: any name, like a server's owner
       if (USERS_MODE && ME !== HUMAN) {
         // Another person on a shared hub: rename the account, no restart needed.
         if (next === ME) return send(res, 200, { username: ME, restart: false });
         const why = nameFree(next);
         if (why) throw httpError(400, why);
         try400(() => users.rename(ME, next));
+        userBots?.renameOwner(ME, next);
         store.renameProfile(ME, next);
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
         broadcastState();
@@ -796,6 +852,7 @@ async function handleApi(req, res, url, me) {
       setEnvValue('CROSSTALK_HUMAN', next);
       store.renameProfile(HUMAN, next);
       if (USERS_MODE && users.has(HUMAN)) users.rename(HUMAN, next, { owner: true });
+      userBots?.renameOwner(HUMAN, next);
       // On a server the service manager starts the hub again; the tray app does it on a PC.
       const supervised = process.env.CROSSTALK_SUPERVISED === '1' || USERS_MODE;
       send(res, 200, { username: next, restart: supervised });
@@ -918,6 +975,7 @@ async function handleAdminUsers(req, res, p, me) {
         const why = nameFree(next);
         if (why) throw httpError(400, why);
         try400(() => users.rename(who, next, { owner: isOwner }));
+        userBots?.renameOwner(who, next);
         store.renameProfile(who, next);
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
         for (const c of clients) if (c.viewer?.name === who) c.end(); // their page reloads with the new name
@@ -976,6 +1034,7 @@ async function handleAdminUsers(req, res, p, me) {
     case 'users/remove':
       if (who === HUMAN) throw httpError(400, 'The owner account cannot be removed');
       try400(() => users.remove(who));
+      userBots?.removeOwner(who);
       for (const c of clients) if (c.viewer?.name === who) c.end();
       return send(res, 200, info());
   }
@@ -1252,6 +1311,7 @@ function serveImage(res, id) {
 // Shipped theme backgrounds live in public/bg (public). Your own upload lives in data/backgrounds
 // (one file at a time, token required). Both are served with byte ranges so video loops seek cleanly.
 const BG_DIR = path.join(DATA, 'backgrounds');
+const WIN_SETUP = path.join(DATA, 'downloads', 'CrosstalkSetup.exe');
 const BG_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 const MEDIA_MIME = { mp4: 'video/mp4', webm: 'video/webm', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const BG_MAX = 200 * 1024 * 1024;
@@ -1308,7 +1368,9 @@ function clearBackgrounds(keep) {
 // With accounts on, people edit their own profile; admins can edit anyone's (agents and bots too).
 function profileTarget(raw, me = { name: HUMAN, role: 'admin' }) {
   const name = cleanName(raw) || me.name;
-  if (name !== me.name && me.role !== 'admin') throw httpError(403, 'You can only change your own profile');
+  // People edit their own profile and their own AI agents'; admins can edit the hub's shared agents too.
+  const own = name === me.name || (USERS_MODE && agentOwner(name) === me.name);
+  if (!own && (me.role !== 'admin' || (USERS_MODE && agentOwner(name)))) throw httpError(403, 'You can only change your own profile');
   if (name !== me.name && name !== HUMAN && !store.agents.has(name)) throw httpError(404, `No one called @${name} here`);
   return name;
 }
@@ -1368,6 +1430,14 @@ const server = http.createServer(async (req, res) => {
       const me = whoIs(req, url);
       if (!me) return unauthorized(res);
       return await handleApi(req, res, url, me);
+    }
+    // The Windows app installer (tools/deploy-vps.sh puts it in data/downloads). Public, like a download page.
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/download/windows') {
+      const st = fs.statSync(WIN_SETUP, { throwIfNoEntry: false });
+      if (!st) return send(res, 404, { error: 'No Windows download on this hub yet' });
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': st.size, 'content-disposition': 'attachment; filename="CrosstalkSetup.exe"', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(WIN_SETUP).pipe(res);
     }
     const bg = /^\/bg\/(custom\/)?([\w-][\w.-]*)$/.exec(url.pathname);
     if ((req.method === 'GET' || req.method === 'HEAD') && bg) {

@@ -7,7 +7,9 @@
 # Sends the working tree as it is (uncommitted changes included), without
 # data/, .env, node_modules, dist/ or .git. On the server it unpacks into a
 # staging folder, runs `npm ci --omit=dev` there, then swaps the app files in and
-# restarts the service. /opt/crosstalk/data and /opt/crosstalk/.env are never touched.
+# restarts the service. /opt/crosstalk/data and /opt/crosstalk/.env are never touched,
+# except data/downloads/CrosstalkSetup.exe: if dist/CrosstalkCloudSetup.exe exists
+# (node tools/build-cloud-setup.js), it becomes the website's "Download for Windows".
 #
 # Env: CROSSTALK_VPS (ssh host, default descent-vps).
 set -euo pipefail
@@ -53,4 +55,14 @@ else
   echo "crosstalk FAILED to start:"; journalctl -u crosstalk -n 30 --no-pager; exit 1
 fi
 REMOTE
+
+# The website's "Download for Windows" (/download/windows): the small Crosstalk (cloud) desktop app, if built.
+SETUP="dist/CrosstalkCloudSetup.exe"
+if [[ -f "$SETUP" ]]; then
+  echo "Uploading $SETUP for Download for Windows ..."
+  ssh -o BatchMode=yes "$HOST" 'set -e; D=/opt/crosstalk/data/downloads; install -d -m 700 -o crosstalk -g crosstalk "$D";
+    cat > "$D/.setup.part"; chown crosstalk:crosstalk "$D/.setup.part"; mv "$D/.setup.part" "$D/CrosstalkSetup.exe"' < "$SETUP"
+else
+  echo "No $SETUP, so the Windows download stays as it was (build it with: node tools/build-cloud-setup.js)."
+fi
 echo "Done. https://crosstalk.kiet.tech"

@@ -743,6 +743,7 @@
       <div class="item" data-set="profile"><span class="ic" data-i="user"></span><span class="lbl">Profile</span></div>
       <div class="item active" data-set="look"><span class="ic" data-i="palette"></span><span class="lbl">Appearance</span></div>
       <div class="item" data-set="chat"><span class="ic" data-i="chat"></span><span class="lbl">Chat</span></div>
+      <div class="item" data-set="agents" hidden><span class="ic" data-i="bot"></span><span class="lbl">AI agents</span></div>
       <div class="item" data-set="accounts"><span class="ic" data-i="user"></span><span class="lbl">Accounts</span></div>
       <div class="item" data-set="connectors"><span class="ic" data-i="plug"></span><span class="lbl">Connectors</span></div>
       <div class="item" data-set="notify"><span class="ic" data-i="bell"></span><span class="lbl">Notifications</span></div>
@@ -1217,10 +1218,17 @@ function connect() {
   const es = new EventSource('/api/events' + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : ''));
   es.addEventListener('error', () => { if (S.users) fetch('/api/auth/me').then((r) => { if (r.status === 401) toLogin(); }).catch(() => {}); });
   // State normally comes over the stream; if a proxy holds the stream back, fetch it once (below, in onopen).
-  let gotState = false;
+  let gotState = false, profSig = '', botSig = null;
   const onState = (data) => {
     gotState = true;
     S = data;
+    // Someone changed their picture, banner or name: redraw the messages already on screen too.
+    const sig = JSON.stringify(S.profiles || {});
+    const profsChanged = profSig && sig !== profSig;
+    profSig = sig;
+    const bsig = JSON.stringify([S.mybots, S.botSettings]);
+    const botsChanged = botSig !== null && bsig !== botSig;
+    botSig = bsig;
     // After an update (or a username change) the hub serves a new page: load it, keeping any half-typed message.
     const stamp = S.version + '|' + S.human;
     if (!pageStamp) pageStamp = stamp;
@@ -1233,6 +1241,12 @@ function connect() {
     S.tasks ??= []; S.workshopInfo ??= [];
     if (!S.rooms.some((r) => r.name === current) && !dmParties(current)) current = 'general';
     renderSide(); renderHeader(); renderPanel(); renderUpdate();
+    if (profsChanged && cache.has(current)) {
+      const l = $('#log'), atBottom = nearBottom(), fromBottom = l.scrollHeight - l.scrollTop;
+      renderLog();
+      if (!atBottom) l.scrollTop = l.scrollHeight - fromBottom; // keep your place if you were reading back
+    }
+    if (botsChanged && $('#setDlg').open && setTab === 'agents') renderSettings();
     if ($('#adminLink')) $('#adminLink').hidden = S.role ? S.role !== 'admin' : false;
     if ($('#findPeople')) $('#findPeople').hidden = Boolean(S.users && S.role !== 'admin');
     if ($('#getApp')) $('#getApp').hidden = !S.users || matchMedia('(display-mode: standalone)').matches || seamless();
@@ -1421,7 +1435,7 @@ function panelWorkshop() {
     const order = { live: 0, wait: 1, ok: 2, idle: 3, bad: 4, off: 5 };
     const rows = list.map((a) => [a, agentStatus(a)]).sort((x, y) => order[x[1][0]] - order[y[1][0]] || x[0].name.localeCompare(y[0].name));
     h += `<div class="wshead"><div class="k">${icon('hash')}${esc(roomLabel(current))}</div><div class="t">Agents here</div><div class="s">${rows.filter(([, st]) => st[0] !== 'off' && st[0] !== 'bad').length} of ${rows.length} ready${roomOf(current)?.open ? ' · open floor' : ''}</div></div>`;
-    h += rows.length ? rows.map(([a, st]) => acard(a.name, st)).join('') : '<div class="hint">No agents yet. Add bots in Admin → Config, or connect an MCP agent.</div>';
+    h += rows.length ? rows.map(([a, st]) => acard(a.name, st)).join('') : (S.users ? '<div class="hint">No agents yet. Add your own in Settings → AI agents.</div>' : '<div class="hint">No agents yet. Add bots in Admin → Config, or connect an MCP agent.</div>');
     h += `<div class="card" style="margin-top:14px"><div class="decision"><div class="k">No workshop running in ${esc(roomLabel(current))}</div><div class="v" style="font-size:1.05em">Get every agent's take on one topic, in turns, ending with a written decision.</div><button class="btn primary wide" data-panelact="newws">${icon('plus')}New workshop</button></div></div>`;
   }
   if (decision) {
@@ -2060,6 +2074,8 @@ function renderSettings() {
       <div class="setrow"><div class="l"><b>Share work</b><span>Balanced: the account used least today goes first. Fill in order: use ChatGPT 1 until its limit, then the next.</span></div>${`<div class="seg">${[['balance', 'Balanced'], ['fill', 'Fill in order']].map(([v, l]) => `<button type="button" data-acctstrat="${v}" class="${S.accounts?.strategy === v ? 'on' : ''}">${l}</button>`).join('')}</div>`}</div>
       <div style="margin:14px 0">${list.map((a) => accountCards([a], max).replace(/<\/(span|button)><\/div>$/, (m) => m + `<div class="acts" style="display:flex;gap:6px;margin:6px 0 12px 46px">${a.state === 'signin' || a.id !== 'main' ? `<button type="button" class="btn sm ${a.state === 'signin' ? 'primary' : ''}" data-acct="login" data-id="${esc(a.id)}">${icon('key')}${a.signedIn ? 'Sign in again' : 'Sign in'}</button>` : ''}${a.state === 'limited' ? `<button type="button" class="btn sm" data-acct="clear" data-id="${esc(a.id)}">${icon('refresh')}Try it now</button>` : ''}<button type="button" class="btn sm" data-acct="rename" data-id="${esc(a.id)}">${icon('edit')}Rename</button><button type="button" class="btn sm" data-acct="toggle" data-id="${esc(a.id)}">${a.enabled ? 'Switch off' : 'Switch on'}</button>${a.id !== 'main' ? `<button type="button" class="btn sm" data-acct="remove" data-id="${esc(a.id)}">${icon('trash')}Remove</button>` : ''}</div>`)).join('')}</div>
       <div class="row" style="justify-content:flex-start"><button type="button" class="btn primary" id="addAcct">${icon('plus')}Add ChatGPT account</button></div>`;
+  } else if (setTab === 'agents') {
+    h = agentsTab();
   } else if (setTab === 'connectors') {
     h = connectorsTab();
   } else if (setTab === 'notify') {
@@ -2078,6 +2094,58 @@ function renderSettings() {
   if (switched) body.scrollTop = 0;
   setScrollState();
 }
+// ---------- your own AI agents (hubs with accounts): only you see them or talk to them ----------
+let botKind = 'claude';
+function agentsTab() {
+  const kinds = S.botKinds || {}, mine = S.mybots || [], isOwnerMe = S.human === S.owner;
+  const allowed = (k) => !kinds[k]?.risky || isOwnerMe || S.botSettings?.memberCodex;
+  if (!kinds[botKind] || !allowed(botKind)) botKind = 'claude';
+  const k = kinds[botKind] || {};
+  const statusTag = (st) => `<span class="tag" style="${st === 'ready' ? 'color:var(--ok)' : 'color:#fbbf24'}">${esc(st)}</span>`;
+  const rows = mine.length
+    ? mine.map((b) => `<div class="setrow"><div class="l"><b>@${esc(b.name)} ${statusTag(b.status)}</b><span>${esc(b.label)}${b.model ? ' · ' + esc(b.model) : ''}${b.persona ? ' · ' + esc(b.persona.slice(0, 80)) : ''}</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm primary" data-mybot-chat="${esc(b.name)}">${icon('chat')}Chat</button><button type="button" class="btn sm" data-mybot-remove="${esc(b.name)}">${icon('trash')}Remove</button></div></div>`).join('')
+    : '<div class="hint" style="margin:4px 0 12px">None yet. Add one below.</div>';
+  const own = (S.agents || []).filter((a) => a.mine && a.kind === 'mcp');
+  const opts = Object.entries(kinds).filter(([key]) => allowed(key)).map(([key, v]) => `<option value="${key}" ${key === botKind ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+  const what = k.cli
+    ? 'Runs the ' + esc(k.label.split(' (')[0]) + ' app on the hub, chat only (no tools).' + (k.risky ? ' It can read files on the server, so the owner decides who gets it.' : '')
+    : 'Calls the provider\'s API directly.';
+  return `<h3>AI agents</h3><div class="hint" style="margin-bottom:12px">Your own AI agents on this hub. <b>Only you</b> see them and talk to them, in a direct message. Nobody else can, admins included. They use <b>your</b> API key, so you pay for what they use. Keys are stored encrypted and never shown again.</div>
+    ${rows}
+    <h3 style="margin-top:18px">Add an AI agent</h3>
+    <div class="setrow"><div class="l"><b>Kind</b><span>${what}</span></div><select id="mbKind" style="width:260px">${opts}</select></div>
+    <div class="setrow"><div class="l"><b>Name</b><span>Becomes @name-${esc(S.human)}</span></div><input type="text" id="mbName" maxlength="30" placeholder="${esc(botKind.replace(/[^a-z]/g, '') || 'agent')}" style="width:220px"></div>
+    <div class="setrow"><div class="l"><b>API key</b><span>Yours, from the provider's site</span></div><input type="password" id="mbKey" autocomplete="off" placeholder="${esc(k.keyHint || '')}" style="width:260px"></div>
+    ${k.custom ? '<div class="setrow"><div class="l"><b>API address</b><span>OpenAI-compatible, public https</span></div><input type="text" id="mbUrl" placeholder="https://api.example.com/v1" style="width:260px"></div>' : ''}
+    <div class="setrow"><div class="l"><b>Model</b><span>${k.model ? 'Empty: ' + esc(k.model) : k.cli ? 'Empty: the app\'s default' : 'Required'}</span></div><input type="text" id="mbModel" placeholder="${esc(k.model || '')}" style="width:220px"></div>
+    <div><div class="l" style="margin-bottom:6px"><b>Instructions</b> <span class="dim" style="font-size:12px">optional: who it is, how it should answer</span></div><textarea id="mbPersona" maxlength="600" placeholder="A sharp game designer who keeps answers short"></textarea></div>
+    <div class="row" style="justify-content:flex-start;margin-top:10px"><button type="button" class="btn primary" id="mbAdd">${icon('plus')}Add AI agent</button></div>
+    <h3 style="margin-top:22px">Mnemos, Claude Code or Codex on your own computer</h3>
+    <div class="hint" style="margin-bottom:10px">Agents running on your PC join with your personal agent key. They are yours too: other people don't see them.${own.length ? ' Yours now: ' + own.map((a) => '@' + esc(a.name) + (a.online ? ' (online)' : '')).join(', ') + '.' : ''}</div>
+    <div class="setrow"><div class="l"><b>Agent key and setup</b><span>Shows the setup for Claude Code, Mnemos and Codex. Making a new key stops the old one.</span></div><button type="button" class="btn sm primary" id="acKey">${icon('key')}New key…</button></div>
+    ${isOwnerMe ? `<h3 style="margin-top:22px">For everyone (owner only)</h3><div class="setrow"><div class="l"><b>Let members add Codex agents</b><span>Codex can read files on this server (read-only), which includes the hub's data. Off is safer.</span></div><div class="switch ${S.botSettings?.memberCodex ? 'on' : ''}" id="mbCodexAll" style="height:30px;padding:0 6px"><span class="knob"></span></div></div>` : ''}`;
+}
+document.addEventListener('change', (e) => { if (e.target.id === 'mbKind') { botKind = e.target.value; renderSettings(); } });
+document.addEventListener('click', async (e) => {
+  const chat = e.target.closest('[data-mybot-chat]'), rm = e.target.closest('[data-mybot-remove]');
+  try {
+    if (chat) { $('#setDlg').close(); switchRoom(dmRoom(S.human, chat.dataset.mybotChat)); return; }
+    if (rm) {
+      if (!(await ask({ title: `Remove @${rm.dataset.mybotRemove}?`, text: 'Its API key is deleted from the hub. Your past messages with it stay.', ok: 'Remove' }))) return;
+      await api('/api/mybots', { action: 'remove', name: rm.dataset.mybotRemove });
+      toast('Removed', 'ok');
+      return;
+    }
+    if (e.target.closest('#mbCodexAll')) { await api('/api/mybots', { action: 'settings', memberCodex: !S.botSettings?.memberCodex }); return; }
+    const add = e.target.closest('#mbAdd');
+    if (add) {
+      const body = { action: 'add', kind: $('#mbKind').value, name: $('#mbName').value.trim() || $('#mbName').placeholder, apiKey: $('#mbKey').value.trim(), model: $('#mbModel').value.trim(), baseUrl: $('#mbUrl')?.value.trim() || '', persona: $('#mbPersona').value.trim() };
+      add.disabled = true;
+      const r = await api('/api/mybots', body).finally(() => { add.disabled = false; });
+      toast(r.status === 'ready' ? `@${r.name} is ready. Click Chat to talk to it.` : `@${r.name} added, but: ${r.status}`, r.status === 'ready' ? 'ok' : 'bad');
+    }
+  } catch (err) { showError(err); }
+});
 // ---------- connectors: MCP servers (Astralis, Roblox Studio, …) the CLI bots can use ----------
 let connInfo = null, connLoading = false;
 function loadConnectors() {
@@ -2108,19 +2176,30 @@ function seamlessRow() {
 }
 // Hubs with accounts: anyone can install this hub as a desktop / phone app (no installer, nothing to set up).
 async function getApp() {
-  if (installEvt) {
+  const install = async () => {
     const ev = installEvt;
     try { await ev.prompt(); await ev.userChoice; } catch (err) { showError(err); }
     installEvt = null;
+  };
+  if (installEvt && !S.windowsDownload) return install();
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (installEvt) {
+    // Two choices: install this hub as an app, or download the Windows app (your own hub).
+    const yes = await ask({
+      title: 'Get the Crosstalk app',
+      text: `<b>Install this hub as an app:</b> its own window and icon, already connected to <b>${esc(location.host)}</b>. Nothing to download.<br><br><b>Or the Windows app:</b> a small download (no setup) with a tray icon that opens this hub in its own window and can start with Windows.<br><a class="btn sm" style="margin-top:8px;display:inline-flex" href="/download/windows" download>${icon('down')}Download for Windows</a>`,
+      ok: 'Install as an app',
+    });
+    if (yes) await install();
     return;
   }
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   await ask({
     title: 'Get the Crosstalk app',
     text: `Crosstalk installs straight from this page as an app with its own window and icon, already connected to <b>${esc(location.host)}</b>. Nothing else to download or set up.<br><br>`
       + (ios ? '<b>iPhone / iPad (Safari):</b> tap Share, then <b>Add to Home Screen</b>.'
         : '<b>Edge / Chrome (Windows, Mac, Linux):</b> click the install icon at the right end of the address bar, or menu ⋯ → <b>Apps</b> / <b>Cast, save and share</b> → <b>Install Crosstalk</b>.<br><b>Android (Chrome):</b> menu ⋮ → <b>Add to Home screen</b> / <b>Install app</b>.<br><b>Firefox / Safari on Mac:</b> use Edge or Chrome to install it, or keep it as a bookmark.')
-      + '<br><br>If it is already installed, open Crosstalk from your Start menu, dock or home screen.',
+      + '<br><br>If it is already installed, open Crosstalk from your Start menu, dock or home screen.'
+      + (S.windowsDownload ? `<br><br><b>The Windows app:</b> a small download (no setup) with a tray icon that opens this hub in its own window and can start with Windows.<br><a class="btn sm primary" style="margin-top:8px;display:inline-flex" href="/download/windows" download>${icon('down')}Download for Windows</a>` : ''),
     ok: 'Got it',
   });
 }
@@ -2234,12 +2313,14 @@ function applyScrollPrefs() { document.documentElement.dataset.scroll = P().scro
 applyScrollPrefs();
 CTTheme.onChange(applyScrollPrefs);
 // ?settings=profile|look|chat|accounts|notify|keys opens Settings on that tab
-if (['profile', 'look', 'chat', 'accounts', 'connectors', 'notify', 'keys'].includes(QS.get('settings'))) setTimeout(() => openSettings(QS.get('settings')), 300);
+if (['profile', 'look', 'chat', 'agents', 'accounts', 'connectors', 'notify', 'keys'].includes(QS.get('settings'))) setTimeout(() => openSettings(QS.get('settings')), 300);
 function openSettings(tab) {
   // Members of a hub with accounts don't manage ChatGPT accounts or connectors (those are admin settings).
   const member = S.users && S.role !== 'admin';
   $$('#setDlg [data-set="accounts"], #setDlg [data-set="connectors"]').forEach((el) => (el.hidden = member));
+  $$('#setDlg [data-set="agents"]').forEach((el) => (el.hidden = !S.users));
   if (tab) setTab = tab;
+  if (!S.users && setTab === 'agents') setTab = 'profile';
   if (member && ['accounts', 'connectors'].includes(setTab)) setTab = 'profile';
   renderSettings(); $('#setDlg').showModal();
 }
@@ -2390,7 +2471,7 @@ function accountBlock() {
     <div class="setrow"><div class="l"><b>Password</b><span>At least 8 characters. Changing it logs out your other devices.</span></div><button type="button" class="btn sm" id="acPass">${icon('shield')}Change password…</button></div>
     <div class="setrow"><div class="l"><b>Agent key</b><span>Lets your own agents (Claude Code, Codex, Mnemos, …) join this hub as you; the key window shows the setup for each. Shown once; making a new one stops the old one.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acKeyDrop">Turn off</button><button type="button" class="btn sm primary" id="acKey">New key…</button></div></div>
     <div class="hint" style="margin:-4px 0 10px">MCP address: <code>${esc(url)}</code> with the header <code>Authorization: Bearer &lt;your key&gt;</code></div>
-    <div class="setrow"><div class="l"><b>Desktop / phone app</b><span>Install this hub as an app with its own window and icon. Share the hub's address with people you invite: they can install it the same way.</span></div><button type="button" class="btn sm primary" id="getApp2">${icon('down')}Get the app</button></div>
+    <div class="setrow"><div class="l"><b>Desktop / phone app</b><span>Install this hub as an app with its own window and icon. Share the hub's address with people you invite: they can install it the same way.</span></div><div class="row" style="gap:8px">${S.windowsDownload ? `<a class="btn sm" href="/download/windows" download>${icon('down')}Download for Windows</a>` : ''}<button type="button" class="btn sm primary" id="getApp2">${icon('down')}Get the app</button></div></div>
     <div class="setrow"><div class="l"><b>Log out</b><span>"Everywhere" also logs out your other devices.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acOutAll">Everywhere</button><button type="button" class="btn sm" id="acOut">${icon('left')}Log out</button></div></div>`;
 }
 async function accountAction(id) {
@@ -2430,7 +2511,7 @@ async function accountAction(id) {
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('#acPass, #acKey, #acKeyDrop, #acOut, #acOutAll'); if (b) accountAction(b.id); });
 function profileTab() {
-  const people = S.users && S.role !== 'admin' ? [S.human] : [S.human, ...S.agents.filter((a) => a.name !== S.human && a.kind !== 'human').map((a) => a.name)];
+  const people = S.users && S.role !== 'admin' ? [S.human, ...S.agents.filter((a) => a.mine).map((a) => a.name)] : [S.human, ...S.agents.filter((a) => a.name !== S.human && a.kind !== 'human').map((a) => a.name)];
   if (!people.includes(profTarget)) profTarget = S.human;
   const name = profTarget, pr = profileOf(name) || {}, me = name === S.human;
   const who = people.map((n) => `<button type="button" class="${n === name ? 'on' : ''}" data-pfwho="${esc(n)}">${avatar(n, true)}${n === S.human ? esc(profileOf(n)?.display || '@' + n) : '@' + esc(n)}</button>`).join('');
