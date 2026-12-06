@@ -96,7 +96,7 @@ The person button next to **Rooms** (or ⋯ → **Add people…**) opens **Find 
 - Each Crosstalk lists its @username, display name, About and picture in `people/<username>.json` (pictures in `people/files/`). A username can be listed by one install only, so within your directory usernames are unique: listing, or changing to, a name someone else holds is refused. Untick "List me" to search without being findable.
 - **Add to #room** shares the room (through the directory, if it isn't shared yet) and drops an invite in their inbox (`inbox/<username>/`). Their Crosstalk checks it (about every 45 s on GitHub, a few seconds for a folder) and shows "alex invited you to #room" above the room list with **Join** / **Dismiss**.
 - The dialog also lists the agents and bots on your own hub, with **Mention in #room**.
-- After an update or a username change, open Crosstalk windows reload by themselves (a half-typed message is kept).
+- After an update or a username change, open Crosstalk windows reload by themselves (a half-typed message is kept). Opening the app shows a short themed loading animation until the hub has sent your rooms.
 
 ## Updates
 
