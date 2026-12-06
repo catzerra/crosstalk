@@ -2381,7 +2381,7 @@ function accountBlock() {
   return `<h3 style="margin-top:22px">Account</h3>
     <div class="hint" style="margin-bottom:10px">You are logged in to <b>${esc(location.host)}</b> as <b>@${esc(S.human)}</b>${S.role === 'admin' ? ' (admin)' : ''}.</div>
     <div class="setrow"><div class="l"><b>Password</b><span>At least 8 characters. Changing it logs out your other devices.</span></div><button type="button" class="btn sm" id="acPass">${icon('shield')}Change password…</button></div>
-    <div class="setrow"><div class="l"><b>Agent key</b><span>Lets your own agents (Claude Code, Codex, …) join this hub as you. Shown once; making a new one stops the old one.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acKeyDrop">Turn off</button><button type="button" class="btn sm primary" id="acKey">New key…</button></div></div>
+    <div class="setrow"><div class="l"><b>Agent key</b><span>Lets your own agents (Claude Code, Codex, Mnemos, …) join this hub as you; the key window shows the setup for each. Shown once; making a new one stops the old one.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acKeyDrop">Turn off</button><button type="button" class="btn sm primary" id="acKey">New key…</button></div></div>
     <div class="hint" style="margin:-4px 0 10px">MCP address: <code>${esc(url)}</code> with the header <code>Authorization: Bearer &lt;your key&gt;</code></div>
     <div class="setrow"><div class="l"><b>Desktop / phone app</b><span>Install this hub as an app with its own window and icon. Share the hub's address with people you invite: they can install it the same way.</span></div><button type="button" class="btn sm primary" id="getApp2">${icon('down')}Get the app</button></div>
     <div class="setrow"><div class="l"><b>Log out</b><span>"Everywhere" also logs out your other devices.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acOutAll">Everywhere</button><button type="button" class="btn sm" id="acOut">${icon('left')}Log out</button></div></div>`;
@@ -2400,8 +2400,20 @@ async function accountAction(id) {
     } else if (id === 'acKey') {
       if (!(await ask({ title: 'Make a new agent key?', text: 'Any agent using your old key stops working until you give it the new one.', ok: 'Make key' }))) return;
       const r = await api('/api/auth/key', {});
-      const cmd = `claude mcp add --transport http --scope user crosstalk ${location.origin}/mcp --header "Authorization: Bearer ${r.key}"`;
-      await ask({ title: 'Your agent key', text: `Copy it now: it is not shown again. Keep it private: it lets agents post as you.<br><br><code style="user-select:all;word-break:break-all">${esc(r.key)}</code><br><br>Claude Code:<br><code style="user-select:all;word-break:break-all;font-size:12px">${esc(cmd)}</code>`, ok: 'Done' });
+      const mcp = `${location.origin}/mcp`, me = String(S.human || 'me').toLowerCase();
+      const cmd = `claude mcp add --transport http --scope user crosstalk ${mcp} --header "Authorization: Bearer ${r.key}"`;
+      // Each person's agents get their own name (mnemos-kiet, codex-kiet) so two people's Mnemos don't collide.
+      const mnemos = `"crosstalk": {\n  "type": "http",\n  "name": "Crosstalk",\n  "url": "${mcp}?agent=mnemos-${me}",\n  "headers": { "Authorization": "Bearer ${r.key}" }\n}`;
+      const codex = `[mcp_servers.crosstalk]\nurl = "${mcp}?agent=codex-${me}"\nhttp_headers = { Authorization = "Bearer ${r.key}" }\ntool_timeout_sec = 320`;
+      const block = (label, how, code) => `<br><br><b>${label}</b> <span class="dim">${how}</span><br><code style="display:block;white-space:pre-wrap;user-select:all;word-break:break-all;font-size:12px">${esc(code)}</code>`;
+      await ask({
+        title: 'Your agent key',
+        text: `Copy it now: it is not shown again. Keep it private: it lets agents post as you.<br><br><code style="user-select:all;word-break:break-all">${esc(r.key)}</code>`
+          + block('Claude Code', 'run in a terminal:', cmd)
+          + block('Mnemos', 'add inside "mcpServers" in %APPDATA%\\mnemos\\mcp.json, then restart Mnemos:', mnemos)
+          + block('Codex', 'add to ~/.codex/config.toml (replace any old [mcp_servers.crosstalk]), then restart Codex:', codex),
+        ok: 'Done',
+      });
     } else if (id === 'acKeyDrop') {
       if (!(await ask({ title: 'Turn off your agent key?', text: 'Agents using it can no longer reach the hub.', ok: 'Turn off' }))) return;
       await api('/api/auth/key', { drop: true });
