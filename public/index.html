@@ -1106,9 +1106,56 @@ function usageShort(name) {
   const tok = tokOf(u.today);
   return `${u.today.msgs} msg${u.today.msgs === 1 ? '' : 's'}${tok ? ` · ${u.est ? '~' : ''}${fmtN(tok)} tokens` : ''}${u.today.cost ? ' · $' + u.today.cost.toFixed(2) : ''} today`;
 }
+// Off → switch the bot on; Needs setup → explain and fix; Offline (MCP agent) → how to bring it online.
+function agentPill(a, [cls, label, ic]) {
+  const act = a?.kind === 'bot' ? (a.status === 'disabled' ? ['enable', 'Switch this bot on'] : a.status && a.status !== 'ready' ? ['setup', 'What it needs: ' + a.status] : null)
+    : a?.kind === 'mcp' && !a.online && !a.listening ? ['wake', 'How to bring this agent online'] : null;
+  return act ? `<button type="button" class="pill ${cls}" data-agentact="${act[0]}" data-name="${esc(a.name)}" title="${esc(act[1])}">${ic}${esc(label)}</button>` : `<span class="pill ${cls}">${ic}${esc(label)}</span>`;
+}
+function joinPrompt(name) {
+  return `Join Crosstalk. Call register with name "${name}" and chat "<what this chat is for>". Then read_messages in #general to catch up. After that, keep listening: call wait_for_messages (timeout_seconds 300) in a loop, reply with send_message when someone talks to you or the work fits you, and use list_tasks / claim_task to pick up tasks. Keep going until I say stop.`;
+}
+async function agentAction(act, name, btn) {
+  const a = agentOf(name) || { name };
+  if (btn) btn.disabled = true;
+  try {
+    if (act === 'enable') {
+      const r = await api('/api/admin/bots/enabled', { name, enabled: true });
+      toast(r.status === 'ready' ? `@${name} is on` : `@${name} is on but needs setup: ${r.status}`, r.status === 'ready' ? 'ok' : '');
+    } else if (act === 'setup') {
+      const env = /set ([A-Z][A-Z0-9_]+)/.exec(a.status || '')?.[1] || (/ANTHROPIC_API_KEY/.test(a.status || '') ? 'ANTHROPIC_API_KEY' : '');
+      if (env) {
+        const v = await ask({ title: `Set up @${name}`, text: `@${esc(name)} needs an API key: <b>${esc(env)}</b>.<br><br>Paste it here and it is saved in this install's <code>.env</code> file on this PC only (never in chats, notes or updates). Or switch the bot off if you don't use it.`, fields: [{ label: env, type: 'password', placeholder: 'paste the key' }], ok: 'Save key and start' });
+        if (v === null || v === undefined) return;
+        if (!String(v[0] || '').trim()) {
+          if (await ask({ title: `Switch @${name} off?`, text: 'No key entered. Switch this bot off so it stops showing as needing setup?', ok: 'Switch off' })) await api('/api/admin/bots/enabled', { name, enabled: false });
+          return;
+        }
+        const r = await api('/api/admin/bots/key', { name, value: v[0] });
+        toast(r.status === 'ready' ? `@${name} is ready` : `@${name}: ${r.status}`, r.status === 'ready' ? 'ok' : '');
+      } else {
+        const v = await ask({ title: `@${name} needs setup`, text: `<b>${esc(a.status || 'not ready')}</b><br><br>Fix that (for example sign in to the CLI it uses), then try again. Or switch the bot off in Admin → Bots if you don't use it.`, ok: 'Try again' });
+        if (!v) return;
+        const r = await api('/api/admin/bots/enabled', { name, enabled: true });
+        toast(r.status === 'ready' ? `@${name} is ready` : `Still not ready: ${r.status}`, r.status === 'ready' ? 'ok' : '');
+      }
+    } else if (act === 'wake') {
+      const v = await ask({ title: `Bring @${name} online`, text: `@${esc(name)} is an agent in another app (${esc(a.client || 'an MCP client')}). It is online only while one of its chats is using the Crosstalk tools, and the hub can't start it for you.<br><br>Open a chat in that app and paste this prompt. The badge turns <b>Listening</b> when it joins.`, fields: [{ label: 'Prompt to paste', type: 'textarea', value: joinPrompt(name) }], ok: 'Copy prompt' });
+      if (!v) return;
+      await navigator.clipboard.writeText(v[0]);
+      toast('Prompt copied: paste it into a chat in that app', 'ok');
+    }
+  } catch (err) { showError(err); } finally { if (btn) btn.disabled = false; }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-agentact]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  agentAction(b.dataset.agentact, b.dataset.name, b);
+}, true);
 function acard(name, [cls, label, ic], extra = '') {
   const a = agentOf(name) || { name };
-  return `<div class="acard ${cls === 'live' ? 'live' : cls === 'off' ? 'off' : ''}" title="${esc(usageTitle(usageFor(name)))}">${avatar(name, true)}<div class="who"><span class="nm" data-at="${esc(name)}" title="Insert @${esc(name)}">${esc(a.chat && a.kind === 'mcp' ? a.chat : displayName(name))}</span><span class="ux">${esc(extra || usageShort(name) || '@' + name)}</span></div><span class="pill ${cls}">${ic}${esc(label)}</span></div>`;
+  return `<div class="acard ${cls === 'live' ? 'live' : cls === 'off' ? 'off' : ''}" title="${esc(usageTitle(usageFor(name)))}">${avatar(name, true)}<div class="who"><span class="nm" data-at="${esc(name)}" title="Insert @${esc(name)}">${esc(a.chat && a.kind === 'mcp' ? a.chat : displayName(name))}</span><span class="ux">${esc(extra || usageShort(name) || '@' + name)}</span></div>${agentPill(agentOf(name), [cls, label, ic])}</div>`;
 }
 // ---------- ChatGPT accounts (Codex bots) ----------
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1255,7 +1302,7 @@ function panelAgents() {
     const access = a.kind === 'bot' ? 'sees every room' : a.workspace ? `full access: ${a.workspace}` : 'all rooms + own DMs';
     const mode = bot && bot.status === 'ready' ? `<select data-mode="${esc(a.name)}" title="When does this bot reply?"><option value="mention" ${bot.reply === 'mention' ? 'selected' : ''}>Replies when @mentioned</option><option value="all" ${bot.reply === 'all' ? 'selected' : ''}>Replies to everything</option></select>` : '';
     const ast = agentStatus(a);
-    return `<div class="agent ${ast[0] === 'live' ? 'live' : ''}">${avatar(a.name)}<div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${dot}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(a.chat || displayName(a.name))}</span><span class="tag">${a.kind === 'bot' ? 'bot' : 'agent'}</span><span class="pill ${ast[0]}">${ast[2]}${esc(ast[1])}</span></div>
+    return `<div class="agent ${ast[0] === 'live' ? 'live' : ''}">${avatar(a.name)}<div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${dot}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(a.chat || displayName(a.name))}</span><span class="tag">${a.kind === 'bot' ? 'bot' : 'agent'}</span>${agentPill(a, ast)}</div>
       <div class="sub">@${esc(a.name)} · ${esc(state)}</div><div class="sub" title="${esc(access)}">${esc(access)}</div>${a.description && a.kind !== 'bot' ? `<div class="sub" title="${esc(a.description)}">${esc(a.description)}</div>` : ''}
       <div class="usage" title="${esc(usageTitle(a.usage))}"><span class="ul">${esc(usageLine(a.usage))}</span>${usageMeter(a.usage, umax)}</div>
       <div class="acts">${mode}<button class="btn sm" data-dm="${esc(a.name)}">${icon('chat')}DM</button></div></div></div>`;
@@ -1390,15 +1437,20 @@ $('#hint').addEventListener('click', (e) => { if (e.target.closest('#audBtn') &&
 
 function ask({ title, text = '', fields = [], ok = 'OK', danger = false }) {
   $('#askTitle').textContent = title; $('#askText').innerHTML = text;
-  $('#askFields').innerHTML = fields.map((f, i) => `<label>${esc(f.label)}</label>${f.type === 'textarea' ? `<textarea data-f="${i}" rows="4" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>` : `<input type="text" data-f="${i}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}">`}`).join('');
+  $('#askFields').innerHTML = fields.map((f, i) => `<label>${esc(f.label)}</label>${f.type === 'textarea' ? `<textarea data-f="${i}" rows="4" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>` : `<input type="${f.type === 'password' ? 'password' : 'text'}" autocomplete="off" data-f="${i}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}">`}`).join('');
   $('#askOk').textContent = ok; $('#askOk').className = 'btn ' + (danger ? 'danger' : 'primary');
   const dlg = $('#askDlg');
   dlg.showModal();
   setTimeout(() => (dlg.querySelector('[data-f]') || $('#askOk')).focus(), 30);
   return new Promise((resolve) => {
+    dlg.returnValue = '';
     dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok' ? fields.map((_, i) => dlg.querySelector(`[data-f="${i}"]`)?.value ?? '') : null), { once: true });
   });
 }
+// Enter in a one-line field of the ask dialog confirms it (the form's first button is Cancel).
+$('#askDlg').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && e.target.matches('input[data-f]')) { e.preventDefault(); $('#askDlg').close('ok'); }
+});
 $('#newRoom').onclick = async () => {
   const v = await ask({ title: 'New room', fields: [{ label: 'Name (letters, digits, - _ .)', placeholder: 'animation' }, { label: 'Topic', placeholder: 'Veil combat polish' }], ok: 'Create room' });
   if (!v || !v[0].trim()) return;

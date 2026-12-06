@@ -21,8 +21,22 @@ using Microsoft.Win32;
 
 static class Program
 {
-    const string MutexName = "Local\\Crosstalk.Tray.v1";
-    const string ShowEventName = "Local\\Crosstalk.Tray.v1.Show";
+    // Names are per install folder, so two Crosstalk installs on one PC each run their own tray and hub.
+    public static readonly string InstallId = MakeInstallId();
+    static readonly string MutexName = "Local\\Crosstalk.Tray." + InstallId;
+    public static readonly string ShowEventName = "Local\\Crosstalk.Tray." + InstallId + ".Show";
+    public static readonly string RunValue = "Crosstalk-" + InstallId;
+
+    // First 8 hex digits of SHA-1 of the lower-cased install folder (app\..). Setup.cs and uninstall.ps1 compute the same.
+    static string MakeInstallId()
+    {
+        string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "..")).TrimEnd('\\');
+        using (var sha = System.Security.Cryptography.SHA1.Create())
+        {
+            byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToLowerInvariant()));
+            return BitConverter.ToString(h, 0, 4).Replace("-", "").ToLowerInvariant();
+        }
+    }
 
     [STAThread]
     static void Main(string[] args)
@@ -244,7 +258,7 @@ class TrayApp : ApplicationContext
         ExitThread();
     }
 
-    static string Program_ShowEvent(bool admin) { return "Local\\Crosstalk.Tray.v1.Show" + (admin ? ".Admin" : ""); }
+    static string Program_ShowEvent(bool admin) { return Program.ShowEventName + (admin ? ".Admin" : ""); }
 
     void ListenForShow(string name, string path)
     {
@@ -536,18 +550,25 @@ class TrayApp : ApplicationContext
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    // Older versions used one "Crosstalk" value for every install; count it only when it points at this exe.
+    static bool LegacyRun(RegistryKey k)
+    {
+        object v = k.GetValue("Crosstalk");
+        return v != null && v.ToString().IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
     static bool AutoStartEnabled()
     {
         using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
-            return k != null && k.GetValue("Crosstalk") != null;
+            return k != null && (k.GetValue(Program.RunValue) != null || LegacyRun(k));
     }
 
     void ToggleAutoStart()
     {
         using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
         {
-            if (AutoStartEnabled()) k.DeleteValue("Crosstalk", false);
-            else k.SetValue("Crosstalk", "\"" + Application.ExecutablePath + "\" --background");
+            if (AutoStartEnabled()) { k.DeleteValue(Program.RunValue, false); if (LegacyRun(k)) k.DeleteValue("Crosstalk", false); }
+            else k.SetValue(Program.RunValue, "\"" + Application.ExecutablePath + "\" --background");
         }
         autoStartItem.Checked = AutoStartEnabled();
     }

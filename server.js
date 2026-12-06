@@ -464,6 +464,24 @@ async function handleAdmin(req, res, url) {
           throw httpError(404, e.message);
         }),
       });
+    // Saves a bot's API key to this install's .env (only the variable that bot reads) and retries its setup.
+    case 'bots/key': {
+      const name = need(cleanName(body.name), 'name');
+      const bot = bots.bots.get(name);
+      if (!bot) throw httpError(404, `No bot named ${name}`);
+      const envName = bot.apiKeyEnv || (bot.provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : '');
+      if (!envName || !/^[A-Z][A-Z0-9_]{1,60}$/.test(envName)) throw httpError(400, `${name} does not use an API key`);
+      const value = String(body.value ?? '').trim();
+      if (!value || value.length > 500 || /[\s"'#]/.test(value)) throw httpError(400, 'Paste the key on its own (one line, no spaces).');
+      const envFile = path.join(here, '.env');
+      const lines = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l, i, a) => l !== '' || i < a.length - 1) : ['# Settings for this Crosstalk install.'];
+      const at = lines.findIndex((l) => l.trim().startsWith(envName + '='));
+      if (at >= 0) lines[at] = `${envName}=${value}`;
+      else lines.push(`${envName}=${value}`);
+      fs.writeFileSync(envFile, lines.join('\n') + '\n');
+      process.env[envName] = value;
+      return send(res, 200, { env: envName, status: await bots.setEnabled(name, true) });
+    }
     case 'bots/reply':
       tryOr400(() => bots.setReply(need(cleanName(body.name), 'name'), body.mode));
       return send(res, 200, { ok: true });

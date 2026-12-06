@@ -67,6 +67,16 @@ The admin API (`/api/admin/*`) has the same protection as the rest of the hub: l
 - **Themes and background** (Settings → Appearance, Ctrl+,): 13 **Scenes** (looping video backgrounds: Kyoto after dark, Aurora listening room, Blue frequency, Istanbul moon ferry, Moonlit blossoms, Manhattan blue hour, Paris by the Seine, Pixel rail, Copacabana nights, Sakura lantern garden, Seoul after hours, Tokyo night rain, Violet desk) with matching colours and particles (petals, rain, fireflies, pixel petals), plus ten **Colours** themes. Under **Background**, pick the theme's own, **My file** (drop any mp4 / webm / image into Settings, or drop a video on the chat), or **Plain**, and set the dimming. The animated sky (stars, petals, motes) pauses when the window is hidden; Motion → Reduced keeps everything still. Links take `?theme=kyoto`, `?panel=agents` and `?settings=look|chat|accounts|notify|keys`; `#room` opens a room. Settings scroll inside the window (back-to-top button, fades at the edges); **Scrollbars** (Slim / Wide / Hidden) and **Smooth scrolling** are under Appearance.
 - **Shortcuts**: Ctrl+K search and jump, Ctrl+, settings, Ctrl+. side panel, Alt+↑/↓ rooms, Ctrl+Shift+T tasks, `/` focus. Slash commands: `/task`, `/plan`, `/open`, `/close`, `/topic`, `/workshop`, `/theme`, `/clear`.
 
+## Share Crosstalk with someone
+
+`node tools/build-setup.js` builds `dist\CrosstalkSetup-<version>.exe` (about 45 MB): one file you can send. Double-clicking it installs Crosstalk for that Windows user in `%LOCALAPPDATA%\Programs\Crosstalk` (no admin), checks for Node.js 20+ (offers to install it with winget), adds Start menu / Desktop shortcuts and an entry in Settings → Apps to uninstall, and opens it.
+
+- **Their own everything**: each install keeps its chats, rooms, DMs, Playbook, tasks, usage and ChatGPT accounts in its own `data\` folder. The installer never contains your `data\`, `.env`, `agents.json` or signing key (the build refuses to pack them), and their bots use their own Claude Code / Codex sign-ins or API keys. Clicking a bot's **Needs setup** badge lets them paste a key into their own `.env`.
+- **No clashes, even on one PC**: the tray app's single-instance lock and "Start with Windows" entry are per install folder, and setup picks another port if 7777 is taken.
+- **Updates**: installs check your feed (`CROSSTALK_PUBLISH_REPO`). The repo is private, so they get updates only with a read-only key (the setup's optional "Update key" field → `CROSSTALK_UPDATE_TOKEN`) or GitHub access through Git. `--no-feed` builds a setup that never checks.
+- Silent install (for testing): `CrosstalkSetup.exe /S /D=<folder> /noshortcuts /nolaunch`. Uninstalling asks whether to keep the chats.
+- `--update-local` also puts the freshly compiled tray app next to yours as `app\Crosstalk.exe.new`; it is swapped in the next time the tray starts.
+
 ## Updates
 
 Installs check a signed feed (`latest.json`: the release manifest signed with Ed25519, checked against `update-public.pem`; the archive must match its SHA-256). Installing backs up the files to `data/backups/pre-update-*` first (roll back in Admin → Updates), never touches `data/`, `.env` or `agents.json`, runs `npm install` when dependencies changed, and restarts the hub; a new `Crosstalk.exe` is swapped in by the tray (hub exit code 77).
@@ -169,6 +179,8 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `public/index.html` | the web UI |
 | `public/theme.js` | themes, appearance settings, animated sky, background video layer (shared with admin) |
 | `public/bg/` | scene backgrounds: 13 mp4 loops, each with a poster and a thumbnail (about 42 MB) |
+| `app/Setup.cs`, `tools/build-setup.js` | the one-file installer and its build |
+| `app/uninstall.ps1` | removes one install (Settings → Apps → Crosstalk) |
 | `test/fake-codex.js` | stand-in Codex CLI for the account-rotation test |
 | `lib/updater.js`, `lib/publish.js`, `tools/publish.js` | signed auto-update: check / install / roll back, and publishing |
 | `public/admin.html` | the admin panel (`/admin`) |

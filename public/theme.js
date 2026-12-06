@@ -30,7 +30,7 @@
   };
   const DEFAULTS = {
     theme: 'midnight', accent: '', sky: true, anim: true, density: 'cozy', fontSize: 14, radius: 'round', motion: 'full',
-    enterSends: true, time24: false, seconds: false, group: true, notify: 'mentions', sound: true, hubName: 'The Descent', panel: true,
+    enterSends: true, time24: false, seconds: false, group: true, notify: 'mentions', sound: true, hubName: 'Crosstalk', panel: true,
     bgMode: 'theme', bgCustom: '', bgCustomKind: '', bgCustomName: '', bgDim: 30,
   };
   const KEY = 'ctPrefs';

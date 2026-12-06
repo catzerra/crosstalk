@@ -5,3 +5,4 @@ agents.json
 *.log
 app/*.old
 app/*.new
+dist/
