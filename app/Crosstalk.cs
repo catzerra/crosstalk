@@ -496,8 +496,39 @@ class TrayApp : ApplicationContext
         string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Crosstalk", "BrowserProfile");
         Directory.CreateDirectory(profile);
         string args = "--app=\"" + url + "\" --user-data-dir=\"" + profile + "\" --window-size=1440,900 --no-first-run --no-default-browser-check --force-dark-mode";
+        // Installed as an app (Settings > Appearance > Seamless window): open that instead, so the
+        // window has no separate title bar and Crosstalk's own header carries the window buttons.
+        string appId = InstalledAppId(profile);
+        if (appId != null)
+            args = "--user-data-dir=\"" + profile + "\" --profile-directory=Default --app-id=" + appId +
+                " --app-launch-url-for-shortcuts-menu-item=\"" + url + "\" --no-first-run --no-default-browser-check --force-dark-mode";
         try { Process.Start(new ProcessStartInfo(browser, args) { UseShellExecute = false }); }
         catch { OpenInDefaultBrowser(path); }
+    }
+
+    // The id Edge/Chrome gave Crosstalk when it was installed as an app in its own browser profile,
+    // or null. Chromium names it from the manifest id: SHA-256, first 16 bytes, hex digits as a-p.
+    string InstalledAppId(string profile)
+    {
+        try
+        {
+            string dir = Path.Combine(profile, @"Default\Web Applications\Manifest Resources");
+            if (!Directory.Exists(dir)) return null;
+            string want;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(BaseUrl + "/"));
+                var sb = new StringBuilder();
+                for (int i = 0; i < 16; i++) { sb.Append((char)('a' + (h[i] >> 4))); sb.Append((char)('a' + (h[i] & 15))); }
+                want = sb.ToString();
+            }
+            if (Directory.Exists(Path.Combine(dir, want))) return want;
+            // This profile is only used for Crosstalk, so a single installed app is ours.
+            string[] ids = Directory.GetDirectories(dir);
+            if (ids.Length == 1 && Regex.IsMatch(Path.GetFileName(ids[0]), "^[a-p]{32}$")) return Path.GetFileName(ids[0]);
+        }
+        catch { }
+        return null;
     }
 
     void OpenInDefaultBrowser(string path)

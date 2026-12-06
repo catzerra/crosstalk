@@ -12,6 +12,7 @@ import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { presetsForUi } from './lib/presets.js';
 import { Updater } from './lib/updater.js';
 import { Accounts } from './lib/accounts.js';
+import { Connectors } from './lib/connectors.js';
 import { publish, publishConfig, initKey } from './lib/publish.js';
 import { Sync } from './lib/sync.js';
 import { ghApi, githubToken } from './lib/github.js';
@@ -63,6 +64,15 @@ const human = store.touchAgent(HUMAN, { kind: 'human', description: 'The person 
 const bots = new Bots(store, config);
 const accounts = new Accounts(DATA);
 bots.accounts = accounts;
+const connectors = new Connectors(DATA);
+bots.connectors = connectors;
+// What Settings → Connectors shows: every connector found, and which CLI bot has which.
+const connectorInfo = () => ({
+  connectors: connectors.list(),
+  bots: [...bots.bots.values()]
+    .filter((b) => b.provider === 'claude-code' || b.provider === 'codex')
+    .map((b) => ({ name: b.name, provider: b.provider, status: b.status, connectors: connectors.forBot(b.name) })),
+});
 await bots.init();
 const sync = new Sync(store, DATA, { human: HUMAN });
 const updater = new Updater({
@@ -520,6 +530,8 @@ async function handleAdmin(req, res, url) {
       }
       case 'logs':
         return send(res, 200, logLines);
+      case 'connectors':
+        return send(res, 200, connectorInfo());
       case 'update':
         return send(res, 200, { ...updater.info(), running: pkg.version, supervised: process.env.CROSSTALK_SUPERVISED === '1', publish: publishConfig() });
       case 'config':
@@ -628,6 +640,20 @@ async function handleAdmin(req, res, url) {
       fs.writeFileSync(target, JSON.stringify(parsed, null, 2) + '\n');
       return send(res, 200, { saved: target, note: 'Restart the hub to apply.' });
     }
+    // Connectors (MCP servers) for the Claude Code and Codex bots (Settings → Connectors).
+    case 'connectors/bot': {
+      const name = need(cleanName(body.bot), 'bot');
+      const bot = bots.bots.get(name);
+      if (!bot || !['claude-code', 'codex'].includes(bot.provider)) throw httpError(400, `@${name} can't use connectors (only Claude Code and Codex bots can)`);
+      connectors.setBot(name, body.names);
+      return send(res, 200, connectorInfo());
+    }
+    case 'connectors/add':
+      tryOr400(() => connectors.addCustom({ name: body.name, command: body.command, url: body.url, env: body.env }));
+      return send(res, 200, connectorInfo());
+    case 'connectors/remove':
+      tryOr400(() => connectors.removeCustom(String(body.name ?? '')));
+      return send(res, 200, connectorInfo());
     // Extra ChatGPT accounts for the Codex bots (Settings → Accounts in the chat).
     case 'accounts/add': {
       const a = accounts.add({ label: body.label, home: body.home });
@@ -689,9 +715,12 @@ async function handleAdmin(req, res, url) {
         return send(res, 400, { error: e.message, lines });
       }
     }
-    case 'restart':
-      send(res, 200, { ok: true, supervised: process.env.CROSSTALK_SUPERVISED === '1' });
-      return stopHub(RESTART_CODE);
+    case 'restart': {
+      // A rebuilt tray app waiting as app\Crosstalk.exe.new is swapped in by the tray on this exit code.
+      const exeWaiting = fs.existsSync(path.join(here, 'app', 'Crosstalk.exe.new'));
+      send(res, 200, { ok: true, supervised: process.env.CROSSTALK_SUPERVISED === '1', app: exeWaiting });
+      return stopHub(exeWaiting ? UPDATE_CODE : RESTART_CODE);
+    }
     case 'shutdown':
       send(res, 200, { ok: true });
       return stopHub(0);

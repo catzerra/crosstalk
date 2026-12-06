@@ -98,6 +98,11 @@
   /* ---------- layout ---------- */
   #app { position: relative; z-index: 1; height: 100vh; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w); grid-template-rows: 64px minmax(0, 1fr);
     transition: grid-template-columns .35s var(--ease); }
+  /* Installed as an app with Window Controls Overlay: the header is the title bar. */
+  @media (display-mode: window-controls-overlay) {
+    header#top { -webkit-app-region: drag; app-region: drag; padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px); }
+    header#top button, header#top a, header#top input, header#top .search, header#top .hub, header#top [role=button], header#top kbd { -webkit-app-region: no-drag; app-region: no-drag; }
+  }
   #app.nopanel { grid-template-columns: var(--side-w) minmax(0, 1fr) 0px; }
   header#top { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line);
     background: var(--glass); z-index: 3; }
@@ -506,6 +511,16 @@
   .seg button { border: 0; background: transparent; white-space: nowrap; padding: 5px 12px; border-radius: 7px; cursor: pointer; color: var(--dim); transition: background-color .18s, color .18s; }
   .seg button.on { background: var(--accent); color: var(--accent-ink); }
   .setrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .conn-list { display: flex; flex-direction: column; }
+  .conn-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .conn-row .l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .conn-row .l span { color: var(--dim); font-size: 12.5px; }
+  .conn-row .conn-src { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .conn-row .conn-src code { font-size: 11px; }
+  .conn-ic { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+  .conn-acts { display: flex; align-items: center; gap: 8px; flex: none; }
+  .conn-add label { display: block; margin: 10px 0 4px; font-size: 12.5px; color: var(--dim); }
+  .conn-add input, .conn-add textarea { width: 100%; }
   .setrow .l b { display: block; } .setrow .l span { color: var(--dim); font-size: 12.5px; }
   .swatches { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sw { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: transform .25s var(--spring); }
@@ -714,6 +729,7 @@
       <div class="item active" data-set="look"><span class="ic" data-i="palette"></span><span class="lbl">Appearance</span></div>
       <div class="item" data-set="chat"><span class="ic" data-i="chat"></span><span class="lbl">Chat</span></div>
       <div class="item" data-set="accounts"><span class="ic" data-i="user"></span><span class="lbl">Accounts</span></div>
+      <div class="item" data-set="connectors"><span class="ic" data-i="plug"></span><span class="lbl">Connectors</span></div>
       <div class="item" data-set="notify"><span class="ic" data-i="bell"></span><span class="lbl">Notifications</span></div>
       <div class="item" data-set="keys"><span class="ic" data-i="key"></span><span class="lbl">Shortcuts</span></div>
       <div class="grow"></div>
@@ -758,6 +774,7 @@ const IC = {
   spark: '<path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1" stroke-width="2.6"/>', knot: '<path d="M12 3.5 19.5 8v8L12 20.5 4.5 16V8z"/><path d="M12 3.5V12m7.5-4L12 12m0 0-7.5-4M12 12v8.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>', pause: '<path d="M9 5.5v13M15 5.5v13"/>', play: '<path d="M8 5.5v13l10.5-6.5z"/>',
   skip: '<path d="M5 6v12l8-6zM14 6v12l6-6z"/>', flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  plug: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
   share: '<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="m8.3 10.7 7.4-4.4M8.3 13.3l7.4 4.4"/>',
   star4: '<path d="M12 2c.8 5.5 4.5 9.2 10 10-5.5.8-9.2 4.5-10 10-.8-5.5-4.5-9.2-10-10 5.5-.8 9.2-4.5 10-10z" fill="currentColor" stroke="none"/>',
 };
@@ -1931,6 +1948,7 @@ function renderSettings() {
       <div class="setrow"><div class="l"><b>Motion</b><span>Animations and springy clicks</span></div>${seg('motion', [['full', 'Full'], ['reduced', 'Reduced']])}</div>
       <div class="setrow"><div class="l"><b>Scrollbars</b><span>Wide makes them easy to grab</span></div>${seg('scroll', [['slim', 'Slim'], ['wide', 'Wide'], ['hidden', 'Hidden']])}</div>
       <div class="setrow"><div class="l"><b>Smooth scrolling</b><span>Glide instead of jump in lists and settings</span></div>${toggle('smooth')}</div>
+      ${seamlessRow()}
       <div class="setrow"><div class="l"><b>Hub name</b><span>Shown at the top</span></div><input type="text" data-text="hubName" value="${esc(P().hubName)}" style="width:200px"></div>
       <div class="row" style="justify-content:flex-start"><button type="button" class="btn sm" id="resetPrefs">${icon('refresh')}Reset appearance</button></div>`;
   } else if (setTab === 'chat') {
@@ -1948,6 +1966,8 @@ function renderSettings() {
       <div class="setrow"><div class="l"><b>Share work</b><span>Balanced: the account used least today goes first. Fill in order: use ChatGPT 1 until its limit, then the next.</span></div>${`<div class="seg">${[['balance', 'Balanced'], ['fill', 'Fill in order']].map(([v, l]) => `<button type="button" data-acctstrat="${v}" class="${S.accounts?.strategy === v ? 'on' : ''}">${l}</button>`).join('')}</div>`}</div>
       <div style="margin:14px 0">${list.map((a) => accountCards([a], max).replace(/<\/(span|button)><\/div>$/, (m) => m + `<div class="acts" style="display:flex;gap:6px;margin:6px 0 12px 46px">${a.state === 'signin' || a.id !== 'main' ? `<button type="button" class="btn sm ${a.state === 'signin' ? 'primary' : ''}" data-acct="login" data-id="${esc(a.id)}">${icon('key')}${a.signedIn ? 'Sign in again' : 'Sign in'}</button>` : ''}${a.state === 'limited' ? `<button type="button" class="btn sm" data-acct="clear" data-id="${esc(a.id)}">${icon('refresh')}Try it now</button>` : ''}<button type="button" class="btn sm" data-acct="rename" data-id="${esc(a.id)}">${icon('edit')}Rename</button><button type="button" class="btn sm" data-acct="toggle" data-id="${esc(a.id)}">${a.enabled ? 'Switch off' : 'Switch on'}</button>${a.id !== 'main' ? `<button type="button" class="btn sm" data-acct="remove" data-id="${esc(a.id)}">${icon('trash')}Remove</button>` : ''}</div>`)).join('')}</div>
       <div class="row" style="justify-content:flex-start"><button type="button" class="btn primary" id="addAcct">${icon('plus')}Add ChatGPT account</button></div>`;
+  } else if (setTab === 'connectors') {
+    h = connectorsTab();
   } else if (setTab === 'notify') {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
     h = `<h3>Notifications</h3>
@@ -1964,6 +1984,96 @@ function renderSettings() {
   if (switched) body.scrollTop = 0;
   setScrollState();
 }
+// ---------- connectors: MCP servers (Astralis, Roblox Studio, …) the CLI bots can use ----------
+let connInfo = null, connLoading = false;
+function loadConnectors() {
+  if (connLoading) return;
+  connLoading = true;
+  api('/api/admin/connectors').then((r) => { connInfo = r; }).catch(showError).finally(() => { connLoading = false; if (setTab === 'connectors' && $('#setDlg').open) renderSettings(); });
+}
+// ---------- seamless window: installed as an app, Crosstalk's header is the title bar ----------
+let installEvt = null;
+const seamless = () => Boolean(navigator.windowControlsOverlay?.visible);
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if ($('#setDlg').open && setTab === 'look') renderSettings(); });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('Crosstalk is installed as an app. It opens in a window without the separate title bar; the tray icon opens that one from now on.', 'ok'); if ($('#setDlg').open) renderSettings(); });
+navigator.windowControlsOverlay?.addEventListener('geometrychange', () => { if ($('#setDlg').open && setTab === 'look') renderSettings(); });
+function seamlessRow() {
+  const right = seamless()
+    ? '<span class="tag" style="color:var(--ok)">On</span>'
+    : installEvt
+      ? `<button type="button" class="btn sm primary" id="installApp">${icon('plus')}Install Crosstalk app</button>`
+      : '';
+  const why = seamless()
+    ? 'Crosstalk is running as an installed app, so its header is the title bar (drag the header to move the window, double-click it to maximise). The arrow button next to the window buttons brings the old title bar back.'
+    : installEvt
+      ? 'Removes the separate title bar above Crosstalk: install it as an app and its header becomes the title bar, with the window buttons inside it. Edge asks once; the tray icon opens the app from then on.'
+      : matchMedia('(display-mode: standalone)').matches
+        ? 'Installed already, or this browser can\'t install apps. If it is installed, close this window and open Crosstalk from the tray icon. If you see the old title bar in the app, click the arrow button next to the window buttons.'
+        : 'Open Crosstalk from the tray icon (its own window) to install it as an app.';
+  return `<div class="setrow"><div class="l"><b>Seamless window</b><span>${why}</span></div>${right}</div>`;
+}
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#installApp') || !installEvt) return;
+  const ev = installEvt;
+  try {
+    await ev.prompt();
+    const c = await ev.userChoice;
+    if (c.outcome !== 'accepted') toast('Not installed. You can do it later from Settings → Appearance.');
+  } catch (err) { showError(err); }
+  installEvt = null;
+  if ($('#setDlg').open) renderSettings();
+});
+function connectorsTab() {
+  if (!connInfo) { loadConnectors(); return '<h3>Connectors</h3><div class="dim">Looking for connectors…</div>'; }
+  const bots = connInfo.bots || [];
+  const list = connInfo.connectors || [];
+  const botBtns = (c) => bots.map((b) => `<button type="button" class="${b.connectors.includes(c.name) ? 'on' : ''}" data-conntog="${esc(c.name)}" data-bot="${esc(b.name)}" title="${b.connectors.includes(c.name) ? 'Take it away from' : 'Give it to'} @${esc(b.name)}">@${esc(b.name)}</button>`).join('');
+  const rows = list.length ? list.map((c) => `<div class="conn-row"><div class="conn-ic">${icon('plug')}</div><div class="l"><b>${esc(c.name)}</b>${c.hint ? `<span>${esc(c.hint)}</span>` : ''}<span class="dim conn-src">${esc(c.source)} · <code>${esc(c.target)}</code></span></div><div class="conn-acts">${bots.length ? `<div class="seg">${botBtns(c)}</div>` : ''}${c.custom ? `<button type="button" class="btn sm" data-connrm="${esc(c.name)}" title="Remove">${icon('trash')}</button>` : ''}</div></div>`).join('')
+    : '<div class="dim" style="padding:10px 2px">No connectors found. Set one up in Claude Code (claude mcp add …) or add it below.</div>';
+  return `<h3>Connectors</h3>
+    <div class="hint" style="margin-bottom:12px">Give the bots that run through Claude Code and Codex (${esc(bots.map((b) => '@' + b.name).join(', ') || 'none configured')}) live tools, such as <b>Astralis</b> notes or <b>Roblox Studio</b>, so they can look things up and make changes themselves instead of only chatting. Crosstalk finds the connectors you set up in Claude Code on this PC and reads their settings (and any keys in them) fresh on each reply, without copying them. Click a bot's name to switch a connector on for it.</div>
+    <div class="conn-list">${rows}</div>
+    <div class="hint" style="margin:10px 0 18px;color:var(--warn)">Changes made through a connector are real: anyone who can @mention that bot (people in shared rooms too) can ask it to edit your notes or your open Studio place. Replies that use tools take longer, up to 15 minutes.</div>
+    <h3>Add a connector</h3>
+    <div class="conn-add">
+      <label>Name</label><input type="text" id="connName" placeholder="e.g. blender" autocomplete="off">
+      <label>Command to run <span class="dim">or</span> URL</label><input type="text" id="connWhere" placeholder="npx -y some-mcp-server   or   https://example.com/mcp" autocomplete="off">
+      <label>Environment / keys <span class="dim">(optional, one KEY=value per line; for a URL, Authorization=Bearer … is sent as a header)</span></label><textarea id="connEnv" rows="2" spellcheck="false" autocomplete="off" placeholder="API_KEY=…"></textarea>
+      <div class="row" style="justify-content:flex-start;margin-top:10px"><button type="button" class="btn primary" id="connAdd">${icon('plus')}Add connector</button><button type="button" class="btn sm" id="connReload" style="margin-left:auto">${icon('refresh')}Look again</button></div>
+    </div>`;
+}
+$('#setDlg').addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-conntog]');
+  if (t) {
+    const bot = (connInfo.bots || []).find((b) => b.name === t.dataset.bot);
+    if (!bot) return;
+    const name = t.dataset.conntog, on = !bot.connectors.includes(name);
+    const names = on ? [...bot.connectors, name] : bot.connectors.filter((n) => n !== name);
+    t.disabled = true;
+    try {
+      connInfo = await api('/api/admin/connectors/bot', { bot: bot.name, names });
+      toast(on ? `@${bot.name} can now use ${name}` : `@${bot.name} no longer uses ${name}`, 'ok');
+    } catch (err) { showError(err); }
+    return renderSettings();
+  }
+  const rm = e.target.closest('[data-connrm]');
+  if (rm) {
+    if (!(await ask({ title: `Remove ${rm.dataset.connrm}?`, text: 'The bots stop using it. Connectors from Claude Code are not touched.', ok: 'Remove' }))) return;
+    try { connInfo = await api('/api/admin/connectors/remove', { name: rm.dataset.connrm }); } catch (err) { showError(err); }
+    return renderSettings();
+  }
+  if (e.target.closest('#connReload')) { connInfo = null; return renderSettings(); }
+  const add = e.target.closest('#connAdd');
+  if (add) {
+    const where = $('#connWhere').value.trim();
+    add.disabled = true;
+    try {
+      connInfo = await api('/api/admin/connectors/add', { name: $('#connName').value.trim(), [/^https?:\/\//i.test(where) ? 'url' : 'command']: where, env: $('#connEnv').value });
+      toast('Connector added. Click a bot below it to switch it on.', 'ok');
+      renderSettings();
+    } catch (err) { showError(err); add.disabled = false; }
+  }
+});
 function bgDesc() {
   const t = CTTheme.THEMES[P().theme] || {};
   if (P().bgMode === 'off') return 'Plain colour, no video or image';
@@ -2004,7 +2114,7 @@ function applyScrollPrefs() { document.documentElement.dataset.scroll = P().scro
 applyScrollPrefs();
 CTTheme.onChange(applyScrollPrefs);
 // ?settings=profile|look|chat|accounts|notify|keys opens Settings on that tab
-if (['profile', 'look', 'chat', 'accounts', 'notify', 'keys'].includes(QS.get('settings'))) setTimeout(() => openSettings(QS.get('settings')), 300);
+if (['profile', 'look', 'chat', 'accounts', 'connectors', 'notify', 'keys'].includes(QS.get('settings'))) setTimeout(() => openSettings(QS.get('settings')), 300);
 function openSettings(tab) { if (tab) setTab = tab; renderSettings(); $('#setDlg').showModal(); }
 $('#settingsBtn').onclick = $('#settingsBtn2').onclick = () => openSettings();
 $('#themeBtn').onclick = () => openSettings('look');

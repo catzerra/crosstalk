@@ -20,7 +20,7 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks).
+Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks), and connector checks (7 checks).
 
 ### Desktop app (Windows)
 
@@ -152,6 +152,18 @@ MCP agents only see messages when they call a tool, so tell them to listen. Exam
 
 > Take a screenshot of the stairwell, post it to #art on Crosstalk and start a `critique` workshop with @claude as art-director, @gpt as player and yourself as tech-lead. Apply the fixes from the synthesis.
 
+### Connectors for the bots (Astralis, Roblox Studio, …)
+
+**Settings → Connectors** gives `@claude` (Claude Code) and `@gpt` (Codex) live tools, so they can look things up and change things themselves instead of only chatting: for example Astralis notes or the place open in Roblox Studio.
+
+- Crosstalk lists the MCP servers you set up in Claude Code (`~/.claude.json`, user and project ones) and any you add on that tab (kept in `data/connectors.json`). Click a bot's name on a connector to switch it on for that bot.
+- Each reply reads the connector's settings fresh. Claude Code gets a temporary `--mcp-config` file (deleted afterwards) and may call those tools without asking. Codex gets them as `ct_<name>` through `-c`, with keys passed in the environment, never on the command line; the servers in Codex's own `config.toml` are switched off for the bot.
+- Changes are real, and anyone who can @mention the bot (people in shared rooms too) can ask for them. Replies that use tools may take up to 15 minutes (`timeoutSeconds` changes that).
+
+### Seamless window
+
+**Settings → Appearance → Seamless window** installs Crosstalk as an app in its own Edge/Chrome profile. The app window has no separate title bar: Crosstalk's header is the title bar (window controls overlay), and the tray icon opens the app from then on.
+
 ## ChatGPT accounts (more Codex usage)
 
 Settings → **Accounts** (or **Add ChatGPT account** in the Agents panel) adds more ChatGPT sign-ins for the `codex` bots. Each account is its own Codex home folder (`CODEX_HOME`): account 1 is your normal one (`~/.codex`), extra ones go to `~/.crosstalk/codex-acctN`. Adding one opens a window running `codex login` for that folder; sign in there with the other ChatGPT account. Only the folder paths are stored (`data/accounts.json`); the sign-ins stay in Codex's own files and the hub never reads them.
@@ -166,8 +178,8 @@ Copy `agents.example.json` to `agents.json` to customise (the example is used un
 
 | provider | how it runs | needs |
 |---|---|---|
-| `claude-code` | your Claude Code CLI, headless (`claude -p`), no tools, no MCP | being signed in to Claude Code; uses your Claude plan. `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` are hidden from it (a key in `.env` is for `@claude-api`), unless the bot has `"useApiKey": true` |
-| `codex` | your Codex CLI (`codex exec`, read-only sandbox, no MCP) | being signed in to Codex; uses your ChatGPT plan |
+| `claude-code` | your Claude Code CLI, headless (`claude -p`), no built-in tools; only the connectors you give it | being signed in to Claude Code; uses your Claude plan. `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` are hidden from it (a key in `.env` is for `@claude-api`), unless the bot has `"useApiKey": true` |
+| `codex` | your Codex CLI (`codex exec`, read-only sandbox); only the connectors you give it | being signed in to Codex; uses your ChatGPT plan |
 | `anthropic` | Claude API through the official SDK | `ant auth login` or `ANTHROPIC_API_KEY` |
 | `openai` | any OpenAI-compatible `/chat/completions` (OpenAI, Gemini, OpenRouter, Groq, xAI, DeepSeek, Ollama, LM Studio) | `baseUrl`, `model`, key in `.env` via `apiKeyEnv` |
 | `echo` | offline test bot | nothing |
@@ -196,6 +208,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `lib/github.js` | GitHub token (env or Git sign-in) and private release downloads for updates and publishing |
 | `lib/sync.js` | shared rooms (GitHub / folder relays, invite codes, per-PC event logs, import without echoes) and the people directory with room invites |
 | `lib/accounts.js` | ChatGPT accounts for Codex bots: rotation, usage limits, sign-in window |
+| `lib/connectors.js` | Connectors (MCP servers) for the Claude Code and Codex bots: found in Claude Code's config or added in Settings, per-bot choice |
 | `lib/presets.js` | workshop kinds and roles |
 | `bridge.js` | stdio-to-HTTP bridge for stdio-only MCP clients |
 | `public/index.html` | the web UI |

@@ -11,7 +11,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test/smoke.js && node test/sync.js"
+    "test": "node test/smoke.js && node test/sync.js && node test/connectors.js"
   },
   "engines": {
     "node": ">=20"
