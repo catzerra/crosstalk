@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Crosstalk</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: radial-gradient(ellipse 70% 60% at 50% 42%, #1b1f5c, #0b0d2a 72%); color: #f1edf9; font: 15px "Segoe UI", system-ui, sans-serif; }
+  .card { text-align: center; max-width: 440px; padding: 32px; }
+  h1 { font-size: 22px; letter-spacing: .3em; margin: 0 0 18px; font-weight: 800; }
+  p { color: #a6a2cc; line-height: 1.5; margin: 8px 0; }
+  .err { font-size: 12px; opacity: .7; }
+  button { margin-top: 18px; padding: 9px 22px; border-radius: 10px; border: 0; background: #f4a3c4; color: #1e1028; font-weight: 600; font-size: 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>CROSSTALK</h1>
+  <p>Can't reach <b id="host">the server</b> right now.</p>
+  <p>Check your internet connection. Trying again in <span id="sec">10</span> s.</p>
+  <p class="err" id="err"></p>
+  <button id="retry">Try again now</button>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const url = q.get('url') || '';
+  document.getElementById('host').textContent = q.get('host') || 'the server';
+  document.getElementById('err').textContent = q.get('error') || '';
+  const go = () => { if (/^https?:\/\//.test(url)) location.href = url; };
+  document.getElementById('retry').onclick = go;
+  let s = 10;
+  setInterval(() => { s -= 1; if (s <= 0) go(); else document.getElementById('sec').textContent = s; }, 1000);
+</script>
+</body>
+</html>

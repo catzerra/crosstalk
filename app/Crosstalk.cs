@@ -488,8 +488,23 @@ class TrayApp : ApplicationContext
         return BaseUrl + path + (token.Length > 0 ? "?token=" + Uri.EscapeDataString(token) : "") + hash;
     }
 
+    // The Crosstalk desktop app (Electron, desktop\ in the repo), if it is installed for this user.
+    static string DesktopApp()
+    {
+        string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\crosstalk-app\CrosstalkDesktop.exe");
+        return File.Exists(exe) ? exe : null;
+    }
+
     void OpenWindow(string path)
     {
+        // With the desktop app installed, "Open Crosstalk" opens your Crosstalk server in it (the chat
+        // everyone shares) and hub pages (admin panel, ...) open in a window of it too: no browser.
+        string desktop = DesktopApp();
+        if (desktop != null)
+        {
+            string a = path == "/" ? "" : "--url \"" + UrlFor(path) + "\"";
+            try { Process.Start(new ProcessStartInfo(desktop, a) { UseShellExecute = false }); return; } catch { }
+        }
         string url = UrlFor(path);
         string browser = FindAppBrowser();
         if (browser == null) { OpenInDefaultBrowser(path); return; }
