@@ -17,6 +17,7 @@ import { Gateway } from './lib/gateway.js';
 import { publish, publishConfig, initKey } from './lib/publish.js';
 import { Sync } from './lib/sync.js';
 import { ghApi, githubToken } from './lib/github.js';
+import { Users } from './lib/users.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
@@ -47,8 +48,35 @@ const TOKEN = process.env.CROSSTALK_TOKEN || '';
 const DATA = path.resolve(here, process.env.CROSSTALK_DATA || 'data');
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const LOOPBACK = LOCAL.has(HOST);
+// CROSSTALK_USERS=1: several people log in with their own accounts (a hub on a server).
+// Every request then needs a login cookie, a personal agent key or CROSSTALK_TOKEN, even from localhost.
+const USERS_MODE = process.env.CROSSTALK_USERS === '1';
+// CROSSTALK_PUBLIC_URL: the address(es) people open (behind a reverse proxy such as Caddy), comma-separated,
+// e.g. https://hub.example.com,https://other-name.example.net. The first one is used in links.
+const PUBLIC_URLS = String(process.env.CROSSTALK_PUBLIC_URL || '')
+  .split(/[\s,]+/)
+  .map((u) => u.replace(/\/+$/, ''))
+  .filter(Boolean);
+const PUBLIC_URL = PUBLIC_URLS[0] ?? '';
+const PUBLIC_HOSTS = new Set(
+  PUBLIC_URLS.map((u) => {
+      try {
+        return new URL(u).host;
+      } catch {
+        return '';
+      }
+    })
+    .filter(Boolean),
+);
+const SECURE_COOKIE = PUBLIC_URLS.length > 0 && PUBLIC_URLS.every((u) => u.startsWith("https://"));
+const TRUST_PROXY = process.env.CROSSTALK_TRUST_PROXY === '1';
+// Behind a proxy every request looks local, so a public address without logins would be an open hub.
+if (PUBLIC_URL && !USERS_MODE && !TOKEN) {
+  console.error('Refusing to start: CROSSTALK_PUBLIC_URL is set but neither CROSSTALK_USERS=1 nor CROSSTALK_TOKEN is. Anyone reaching that address would be the admin.');
+  process.exit(1);
+}
 
-if (!LOOPBACK && !TOKEN) {
+if (!LOOPBACK && !TOKEN && !USERS_MODE) {
   console.error(`Refusing to listen on ${HOST} without CROSSTALK_TOKEN: anyone on the network could read and post as your agents.`);
   process.exit(1);
 }
@@ -62,6 +90,10 @@ config.humanName = HUMAN;
 
 const store = new Store(DATA);
 const human = store.touchAgent(HUMAN, { kind: 'human', description: 'The person running this hub (web UI)' });
+const users = USERS_MODE ? new Users(DATA) : null;
+if (users) for (const n of users.names()) if (n !== HUMAN) store.touchAgent(n, { kind: 'human', description: 'A person on this hub' });
+// People, including the names of removed or renamed accounts (their DMs stay private).
+const isPerson = (n) => n === HUMAN || Boolean(users?.has(n) || users?.isRetired(n));
 const bots = new Bots(store, config);
 const accounts = new Accounts(DATA);
 bots.accounts = accounts;
@@ -96,8 +128,10 @@ const updater = new Updater({
 });
 const mcp = new Mcp(store, {
   version: pkg.version,
-  reserved: () => new Set([HUMAN, SYSTEM_NAME, 'all', 'everyone', ...bots.names()]),
+  reserved: () => new Set([HUMAN, SYSTEM_NAME, 'all', 'everyone', ...bots.names(), ...(users?.names() ?? [])]),
   startWorkshop: (args) => bots.startWorkshop(args),
+  owners: users ? { of: (n) => users.agentOwner(n), claim: (n, account) => users.claimAgent(n, account) } : null,
+  localImages: !USERS_MODE,
 });
 const gateway = new Gateway(connectors, pkg.version);
 mcp.connectors = connectors;
@@ -106,7 +140,43 @@ mcp.gateway = gateway;
 // ---------- live updates for the web UI (Server-Sent Events) ----------
 
 const clients = new Set();
-const snapshot = () => ({
+// Direct messages with a person in them are private to the people in them when several people share
+// the hub; agent-to-agent DMs stay visible to everyone, as before.
+function canSeeRoom(viewer, room) {
+  if (!USERS_MODE || !viewer) return true;
+  const p = String(room ?? '').startsWith('dm:') ? String(room).slice(3).split('+') : null;
+  if (!p || !p.some(isPerson)) return true;
+  return p.includes(viewer.name);
+}
+const snapshot = (viewer = null) => {
+  const base = snapshotBase();
+  const out = {
+    ...base,
+    human: viewer?.name ?? HUMAN,
+    role: viewer?.role ?? 'admin',
+    users: USERS_MODE,
+    owner: USERS_MODE ? HUMAN : null,
+    roles: USERS_MODE ? Object.fromEntries(users.list().map((u) => [u.username, u.role])) : null,
+    rooms: base.rooms.filter((r) => canSeeRoom(viewer, r.name)),
+  };
+  if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
+  // Members: only what's in conversations they can see, and none of the hub's admin details
+  // (ChatGPT account folders, share invite codes, agents' folders on disk, the people directory).
+  const see = (room) => !room || canSeeRoom(viewer, room);
+  return {
+    ...out,
+    tasks: base.tasks.filter((t) => see(t.room)),
+    notes: base.notes.filter((n) => see(n.room)),
+    workshops: base.workshops.filter(see),
+    workshopInfo: base.workshopInfo.filter((w) => see(w.room)),
+    agents: base.agents.map((a) => ({ ...a, workspace: '', rooms: (a.rooms ?? []).filter(see) })),
+    accounts: { ...base.accounts, codex: [] },
+    shares: [],
+    people: { configured: false },
+    update: { status: base.update.status, current: base.update.current },
+  };
+};
+const snapshotBase = () => ({
   version: pkg.version,
   human: HUMAN,
   agents: store.listAgents(),
@@ -127,8 +197,12 @@ const snapshot = () => ({
   ...presetsForUi(),
 });
 function broadcast(event, data) {
+  if (event === 'state') {
+    for (const res of clients) res.write(`event: state\ndata: ${JSON.stringify(snapshot(res.viewer))}\n\n`);
+    return;
+  }
   const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) res.write(chunk);
+  for (const res of clients) if (!data?.room || canSeeRoom(res.viewer, data.room)) res.write(chunk);
 }
 let stateTimer = null;
 const broadcastState = () => {
@@ -220,21 +294,233 @@ function readBody(req, limit = 4 * 1024 * 1024) {
 // DNS-rebinding / cross-site protection: only local pages may talk to a loopback hub.
 function hostOk(req) {
   if (!LOOPBACK) return true;
-  return LOCAL.has(String(req.headers.host || '').replace(/:\d+$/, ''));
+  const h = String(req.headers.host || '');
+  return LOCAL.has(h.replace(/:\d+$/, '')) || PUBLIC_HOSTS.has(h);
 }
 function originOk(req) {
   const origin = req.headers.origin;
   if (!origin || origin === 'null') return !origin;
   try {
     const u = new URL(origin);
+    if (PUBLIC_HOSTS.has(u.host)) return true;
     return LOOPBACK ? LOCAL.has(u.hostname) : u.host === req.headers.host;
   } catch {
     return false;
   }
 }
-const authed = (req, url) => !TOKEN || req.headers.authorization === `Bearer ${TOKEN}` || url.searchParams.get('token') === TOKEN;
+const bearer = (req) => /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''))?.[1]?.trim() || '';
+const cookieOf = (req, name) => {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return '';
+};
+const SESSION_COOKIE = SECURE_COOKIE ? '__Host-ct_session' : 'ct_session';
+// Who is asking: { name, role, via: 'session' | 'key' | 'token' | 'local' } or null.
+function whoIs(req, url) {
+  const given = bearer(req) || url.searchParams.get('token') || '';
+  if (TOKEN && given === TOKEN) return { name: HUMAN, role: 'admin', via: 'token' };
+  if (!USERS_MODE) return TOKEN ? null : { name: HUMAN, role: 'admin', via: 'local' };
+  const fromCookie = users.fromSession(cookieOf(req, SESSION_COOKIE));
+  if (fromCookie) {
+    users.touch(fromCookie, false, clientIp(req));
+    return { name: fromCookie, role: users.get(fromCookie)?.role === 'admin' ? 'admin' : 'member', via: 'session' };
+  }
+  // Personal agent keys: only for /mcp, only in the Authorization header (never in URLs or logs),
+  // and with member rights whatever the person's role.
+  if (url.pathname !== '/mcp') return null;
+  const name = users.fromKey(bearer(req));
+  return name ? { name, role: 'member', via: 'key' } : null;
+}
+const authed = (req, url) => Boolean(whoIs(req, url));
+const unauthorized = (res) => send(res, 401, { error: USERS_MODE ? 'Please log in' : 'Missing or wrong token', login: USERS_MODE });
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    // The proxy appends the address it saw: the last entry is the one a client can't fake.
+    const f = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+    if (f) return f;
+  }
+  return req.socket.remoteAddress || '';
+}
+// Slow down password guessing: 10 failed logins per address (IPv6: per /64) and 30 per account, per 15 minutes.
+const loginFails = new Map();
+const ipKey = (ip) => 'ip:' + (ip.includes(':') && !ip.startsWith('::ffff:') ? ip.split(':').slice(0, 4).join(':') : ip);
+const failKeys = (ip, user) => [[ipKey(ip), 10], ...(user ? [['u:' + String(user).toLowerCase().slice(0, 40), 30]] : [])];
+function loginAllowed(ip, user) {
+  const now = Date.now();
+  if (loginFails.size > 20_000) for (const [k, f] of loginFails) if (now - f.t > 15 * 60_000) loginFails.delete(k);
+  return failKeys(ip, user).every(([k, max]) => {
+    const f = loginFails.get(k);
+    if (f && now - f.t > 15 * 60_000) loginFails.delete(k);
+    return (loginFails.get(k)?.n ?? 0) < max;
+  });
+}
+function loginFailed(ip, user) {
+  for (const [k] of failKeys(ip, user)) {
+    const f = loginFails.get(k) ?? { n: 0, t: Date.now() };
+    f.n += 1;
+    loginFails.set(k, f);
+  }
+}
+function sessionCookie(token, maxAge) {
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`;
+}
+const GATE_COOKIE = SECURE_COOKIE ? '__Host-ct_gate' : 'ct_gate';
+function gateCookie(token, maxAge) {
+  return `${GATE_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`;
+}
+// Names people cannot take: bots, the hub, agents already here.
+function nameFree(n) {
+  if (!n) return 'Pick a username';
+  if (new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', 'admin', ...bots.names()]).has(n)) return `@${n} is reserved`;
+  if (n === HUMAN || users.has(n) || users.isRetired(n) || users.agentOwner(n)) return `@${n} is already taken`;
+  if (store.agents.has(n) && store.agents.get(n).kind !== 'human') return `@${n} is already used by an agent here`;
+  return '';
+}
 
-async function handleMcp(req, res, url) {
+// /api/auth/*: log in and out, create the owner account, join with an invite. No login needed for these.
+async function handleAuth(req, res, url) {
+  const p = url.pathname.slice('/api/auth/'.length);
+  if (!USERS_MODE) {
+    if (p === 'me') return authed(req, url) ? send(res, 200, { users: false, name: HUMAN, role: 'admin' }) : unauthorized(res);
+    throw httpError(404, 'Accounts are off on this hub');
+  }
+  if (req.method === 'GET' && p === 'me') {
+    const me = whoIs(req, url);
+    if (!me) {
+      const acc = users.accessInfo();
+      const gate = users.count() > 0 && acc.on && !users.gateOk(cookieOf(req, GATE_COOKIE));
+      return send(res, 401, { error: 'Please log in', login: true, ...(users.count() === 0 ? { setup: true, owner: HUMAN } : {}), gate, signup: Boolean(acc.signup && !gate) });
+    }
+    return send(res, 200, { users: true, name: me.name, role: me.role, via: me.via, hasKey: Boolean(users.get(me.name)?.keyHash) });
+  }
+  if (req.method === 'GET' && p === 'invite') {
+    const i = users.checkInvite(url.searchParams.get('code'));
+    return send(res, 200, { ok: Boolean(i), by: i?.by ?? null });
+  }
+  if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 64 * 1024)) || '{}');
+  } catch {
+    throw httpError(400, 'Body must be JSON');
+  }
+  const ip = clientIp(req);
+  const start = (name) => {
+    const { token, maxAge } = users.newSession(name);
+    users.touch(name, false, ip);
+    return send(res, 200, { ok: true, name, role: users.get(name).role }, { 'set-cookie': sessionCookie(token, maxAge) });
+  };
+  // An exclusive hub (access code set): the login page needs the code first. A valid invite link or the
+  // first-start setup counts as passing.
+  const gatePassed = () => users.count() === 0 || users.gateOk(cookieOf(req, GATE_COOKIE));
+  switch (p) {
+    case 'gate': {
+      if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      if (!users.checkAccess(body.code)) {
+        loginFailed(ip);
+        throw httpError(401, 'Wrong access code');
+      }
+      return send(res, 200, { ok: true, signup: users.accessInfo().signup }, { 'set-cookie': gateCookie(users.gateToken(), 365 * 86400) });
+    }
+    case 'signup': {
+      // Sign up with the access code (when the admin allows it).
+      if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      if (!users.accessInfo().signup || !gatePassed()) throw httpError(403, 'Sign-up is closed. Ask for an invite link.');
+      let n;
+      try {
+        n = Users.checkName(body.username);
+        const why = nameFree(n);
+        if (why) throw new Error(why);
+        n = await users.create({ username: n, password: body.password, role: 'member' });
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      store.touchAgent(n, { kind: 'human', description: 'A person on this hub' });
+      return start(n);
+    }
+    case 'login': {
+      if (!gatePassed()) throw httpError(403, 'Enter the access code first');
+      if (!loginAllowed(ip, body.username)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      const name = await users.verify(body.username, body.password);
+      if (!name) {
+        loginFailed(ip, body.username);
+        throw httpError(401, 'Wrong username or password');
+      }
+      for (const [k] of failKeys(ip, body.username)) loginFails.delete(k);
+      return start(name);
+    }
+    case 'logout': {
+      users.endSession(cookieOf(req, SESSION_COOKIE));
+      return send(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+    }
+    case 'setup': {
+      // First start only: the owner account, with the one-time code from the hub's log. It must be the hub's own @name.
+      if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      try {
+        const n = Users.checkName(body.username, { owner: true });
+        if (n !== HUMAN) throw new Error(`The owner account is @${HUMAN} (CROSSTALK_HUMAN)`);
+        await users.claimSetup({ code: String(body.code ?? '').trim(), username: n, password: body.password });
+        return start(n);
+      } catch (e) {
+        loginFailed(ip);
+        throw httpError(400, e.message);
+      }
+    }
+    case 'register': {
+      if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      if (!users.checkInvite(String(body.invite ?? ''))) {
+        loginFailed(ip);
+        throw httpError(400, 'That invite link is not valid any more. Ask for a new one.');
+      }
+      let n;
+      try {
+        n = Users.checkName(body.username);
+        const why = nameFree(n);
+        if (why) throw new Error(why);
+        n = await users.register({ invite: String(body.invite), username: n, password: body.password });
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      store.touchAgent(n, { kind: 'human', description: 'A person on this hub' });
+      return start(n);
+    }
+  }
+  // Below: signed in only.
+  const me = whoIs(req, url);
+  if (!me) return unauthorized(res);
+  switch (p) {
+    case 'password': {
+      if (!loginAllowed(clientIp(req), me.name)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      if (!(await users.verify(me.name, body.current))) {
+        loginFailed(clientIp(req), me.name);
+        throw httpError(400, 'Your current password is wrong');
+      }
+      try {
+        await users.setPassword(me.name, body.password);
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      return start(me.name);
+    }
+    case 'key': {
+      // A personal key for your own agents (MCP): shown once.
+      if (body.drop) {
+        users.dropKey(me.name);
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 200, { key: users.newKey(me.name), mcp: `${PUBLIC_URL || ''}/mcp` });
+    }
+    case 'logout-all': {
+      users.endSessions(me.name);
+      return send(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+    }
+  }
+  throw httpError(404, 'Not found');
+}
+
+async function handleMcp(req, res, url, me) {
   if (req.method === 'DELETE') {
     mcp.close(req.headers['mcp-session-id']);
     return send(res, 200, {});
@@ -257,6 +543,7 @@ async function handleMcp(req, res, url) {
     sessionId: req.headers['mcp-session-id'],
     hint: url.searchParams.get('agent') || req.headers['x-agent-name'],
     signal: ac.signal,
+    account: USERS_MODE ? me.name : null,
   });
   if (res.destroyed) return;
   if (out.status === 202) {
@@ -266,26 +553,50 @@ async function handleMcp(req, res, url) {
   send(res, 200, out.body, out.headers);
 }
 
-function events(req, res) {
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-  res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
+function events(req, res, me) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  res.viewer = me;
+  res.ip = clientIp(req);
+  res.write(`event: state\ndata: ${JSON.stringify(snapshot(me))}\n\n`);
   clients.add(res);
-  human.waiting++;
-  store.touchAgent(HUMAN);
+  const person = store.touchAgent(me.name, me.name === HUMAN ? {} : { kind: 'human' });
+  person.waiting++;
   store.emit('agents');
+  // Keep the stream alive through proxies.
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
   req.on('close', () => {
+    clearInterval(ping);
     clients.delete(res);
-    human.waiting = Math.max(0, human.waiting - 1);
+    person.waiting = Math.max(0, person.waiting - 1);
     store.emit('agents');
   });
 }
 
-async function handleApi(req, res, url) {
+// Things only an admin may do when several people share the hub.
+const ADMIN_ONLY = new Set([
+  '/api/background',
+  '/api/background/clear',
+  '/api/channels',
+  '/api/bots/reply',
+  '/api/people/setup',
+  '/api/people/invite',
+  '/api/people/answer',
+  '/api/share',
+  '/api/share/join',
+  '/api/share/leave',
+  '/api/share/sync',
+  '/api/share/defaults',
+  '/api/people',
+]);
+
+async function handleApi(req, res, url, me) {
   const p = url.pathname;
-  if (p.startsWith('/api/admin/')) return handleAdmin(req, res, url);
+  if (USERS_MODE && me.role !== 'admin' && (p.startsWith('/api/admin/') || ADMIN_ONLY.has(p))) throw httpError(403, 'Only an admin can do that');
+  if (p.startsWith('/api/admin/')) return handleAdmin(req, res, url, me);
+  const ME = me.name;
   if (req.method === 'GET') {
-    if (p === '/api/state') return send(res, 200, snapshot());
-    if (p === '/api/events') return events(req, res);
+    if (p === '/api/state') return send(res, 200, snapshot(me));
+    if (p === '/api/events') return events(req, res, me);
     if (p === '/api/update') return send(res, 200, updateBrief());
     if (p === '/api/share/defaults') return send(res, 200, await shareDefaults());
     // People: your circle's directory (lib/sync.js) plus the agents and bots on this hub.
@@ -303,14 +614,17 @@ async function handleApi(req, res, url) {
     if (p === '/api/tasks') return send(res, 200, store.listTasks({ room: q0(url, 'room'), status: url.searchParams.get('status') || null }));
     if (p === '/api/messages') {
       const q = url.searchParams;
+      const room = normRoom(q.get('room')) || null;
+      if (room && !canSeeRoom(me, room)) throw httpError(403, 'That conversation is private');
+      const before = q.has('before') ? Number(q.get('before')) : null;
       return send(
         res,
         200,
         store.query({
-          room: normRoom(q.get('room')) || null,
+          room,
           after: q.has('after') ? Number(q.get('after')) : null,
           limit: Math.min(Math.max(Number(q.get('limit')) || 100, 1), 1000),
-          filter: q.has('before') ? ((before) => (m) => m.id < before)(Number(q.get('before'))) : null,
+          filter: (m) => (before == null || m.id < before) && canSeeRoom(me, m.room),
         }),
       );
     }
@@ -318,13 +632,15 @@ async function handleApi(req, res, url) {
   }
   if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
   if (p === '/api/background') return saveBackground(req, res);
-  if (p === '/api/profile/image') return saveProfileImage(req, res, url);
+  if (p === '/api/profile/image') return saveProfileImage(req, res, url, me);
   let body;
   try {
     body = JSON.parse((await readBody(req, 100 * 1024 * 1024)) || '{}');
   } catch (e) {
     throw e.status ? e : httpError(400, 'Body must be JSON');
   }
+  // Workshops, plans, tasks, notes: only in rooms you can see.
+  if (body.room && !canSeeRoom(me, normRoom(body.room))) throw httpError(403, 'That conversation is private');
   switch (p) {
     case '/api/background/clear': {
       clearBackgrounds();
@@ -336,18 +652,24 @@ async function handleApi(req, res, url) {
       if (!text && !attachments.length) throw httpError(400, 'Message is empty');
       const room = body.room ? normRoom(body.room) : 'general';
       if (!room) throw httpError(400, 'Bad room name');
+      // You can write only in conversations you can see (not in other people's DMs).
+      if (!canSeeRoom(me, room)) throw httpError(403, 'That conversation is private');
+      if (USERS_MODE && room.startsWith('dm:') && !room.slice(3).split('+').includes(ME)) throw httpError(403, 'You can only write in your own direct messages');
       const to = body.to ? cleanName(body.to) : null;
-      store.touchAgent(HUMAN);
-      return send(res, 200, store.post({ room, from: HUMAN, to, text, human: true, attachments }));
+      store.touchAgent(ME);
+      return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments }));
     }
     case '/api/notes':
       try {
-        return send(res, 200, store.saveNote({ id: body.id, title: body.title, text: body.text, tags: body.tags, author: HUMAN, room: body.room }));
+        return send(res, 200, store.saveNote({ id: body.id, title: body.title, text: body.text, tags: body.tags, author: ME, room: body.room }));
       } catch (e) {
         throw httpError(400, e.message);
       }
-    case '/api/notes/delete':
+    case '/api/notes/delete': {
+      const note = store.getNote(String(body.id ?? ''));
+      if (USERS_MODE && me.role !== 'admin' && note && note.author !== ME) throw httpError(403, 'Only its author or an admin can delete this note');
       return send(res, 200, { deleted: store.deleteNote(String(body.id ?? '')) });
+    }
     case '/api/workshop':
     case '/api/roundtable': {
       const room = body.room ? normRoom(body.room) : 'general';
@@ -370,7 +692,7 @@ async function handleApi(req, res, url) {
     }
     case '/api/workshop/control':
       try {
-        return send(res, 200, bots.controlWorkshop(normRoom(body.room), String(body.action ?? ''), HUMAN));
+        return send(res, 200, bots.controlWorkshop(normRoom(body.room), String(body.action ?? ''), ME));
       } catch (e) {
         throw httpError(400, e.message);
       }
@@ -382,6 +704,7 @@ async function handleApi(req, res, url) {
       if (!name) throw httpError(400, 'Bad room name');
       if (body.channel && !store.state.channels[String(body.channel)]) throw httpError(400, 'No such channel');
       store.ensureRoom(name, body.topic !== undefined ? String(body.topic).slice(0, 200) : undefined);
+      if (body.channel !== undefined && USERS_MODE && me.role !== 'admin') throw httpError(403, 'Only an admin can put rooms in channels');
       if (body.channel !== undefined) try400(() => store.setRoomChannel(name, body.channel ? String(body.channel) : null));
       return send(res, 200, { name });
     }
@@ -417,18 +740,21 @@ async function handleApi(req, res, url) {
       return send(res, 200, { ok: true, open: store.isOpen(normRoom(body.room)) });
     case '/api/tasks':
       try {
-        return send(res, 200, store.createTask({ title: body.title, detail: body.detail, room: normRoom(body.room) || 'general', assignee: body.assignee, by: HUMAN }));
+        return send(res, 200, store.createTask({ title: body.title, detail: body.detail, room: normRoom(body.room) || 'general', assignee: body.assignee, by: ME }));
       } catch (e) {
         throw httpError(400, e.message);
       }
     case '/api/tasks/update':
       try {
-        return send(res, 200, store.updateTask(body.id, { status: body.status, assignee: body.assignee, note: body.note, title: body.title, detail: body.detail }, HUMAN));
+        return send(res, 200, store.updateTask(body.id, { status: body.status, assignee: body.assignee, note: body.note, title: body.title, detail: body.detail }, ME));
       } catch (e) {
         throw httpError(400, e.message);
       }
-    case '/api/tasks/delete':
+    case '/api/tasks/delete': {
+      const task = store.getTask(body.id);
+      if (USERS_MODE && me.role !== 'admin' && task && task.by !== ME) throw httpError(403, 'Only whoever made this task or an admin can delete it');
       return send(res, 200, { deleted: store.deleteTask(body.id) });
+    }
     case '/api/plan':
       try {
         bots.planWork({ room: normRoom(body.room) || 'general', goal: body.goal, lead: body.lead, team: Array.isArray(body.team) ? body.team : [] });
@@ -438,7 +764,7 @@ async function handleApi(req, res, url) {
       return send(res, 200, { ok: true });
     // ---------- profiles ----------
     case '/api/profile': {
-      const name = profileTarget(body.name);
+      const name = profileTarget(body.name, me);
       const patch = {};
       for (const k of ['display', 'about', 'color']) if (body[k] !== undefined) patch[k] = body[k];
       for (const k of ['avatar', 'banner']) if (body[k] === '' || body[k] === null) patch[k] = '';
@@ -446,9 +772,22 @@ async function handleApi(req, res, url) {
     }
     // Your @username on this hub. Saved as CROSSTALK_HUMAN in .env; the hub restarts to use it.
     case '/api/profile/username': {
-      const next = cleanName(body.username);
-      if (!next || next.length < 2) throw httpError(400, 'A username needs 2 to 40 letters, digits, - _ or .');
+      let next = cleanName(body.username);
+      if (USERS_MODE) next = try400(() => Users.checkName(body.username, { owner: ME === HUMAN })); // owner: anything (1-40); others 3-30
+      else if (!next || next.length < 2) throw httpError(400, 'A username needs 2 to 40 letters, digits, - _ or .');
+      if (USERS_MODE && ME !== HUMAN) {
+        // Another person on a shared hub: rename the account, no restart needed.
+        if (next === ME) return send(res, 200, { username: ME, restart: false });
+        const why = nameFree(next);
+        if (why) throw httpError(400, why);
+        try400(() => users.rename(ME, next));
+        store.renameProfile(ME, next);
+        store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
+        broadcastState();
+        return send(res, 200, { username: next, restart: false, reload: true });
+      }
       if (next === HUMAN) return send(res, 200, { username: HUMAN, restart: false });
+      if (USERS_MODE && users.has(next)) throw httpError(400, `@${next} is already taken`);
       const taken = new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', ...bots.names()]);
       if (taken.has(next) || (store.agents.has(next) && store.agents.get(next).kind !== 'human')) throw httpError(400, `@${next} is already used by an agent or bot here`);
       await sync.dirCheckName(next).catch((e) => {
@@ -456,9 +795,11 @@ async function handleApi(req, res, url) {
       });
       setEnvValue('CROSSTALK_HUMAN', next);
       store.renameProfile(HUMAN, next);
-      const supervised = process.env.CROSSTALK_SUPERVISED === '1';
+      if (USERS_MODE && users.has(HUMAN)) users.rename(HUMAN, next, { owner: true });
+      // On a server the service manager starts the hub again; the tray app does it on a PC.
+      const supervised = process.env.CROSSTALK_SUPERVISED === '1' || USERS_MODE;
       send(res, 200, { username: next, restart: supervised });
-      if (supervised) stopHub(RESTART_CODE);
+      if (supervised) setTimeout(() => stopHub(RESTART_CODE), 300);
       return;
     }
     case '/api/people/setup':
@@ -537,9 +878,114 @@ function stopHub(code) {
   }, 300);
 }
 
-async function handleAdmin(req, res, url) {
+// Admin → Users: accounts, invite links, roles, password resets.
+async function handleAdminUsers(req, res, p, me) {
+  if (!USERS_MODE) throw httpError(400, 'Accounts are off on this hub (set CROSSTALK_USERS=1)');
+  const isOwner = me.name === HUMAN;
+  const info = () => ({
+    users: users.list(),
+    invites: users.listInvites(),
+    owner: HUMAN,
+    me: me.name,
+    isOwner,
+    publicUrl: PUBLIC_URL,
+    bans: users.listBans().map((b) => ({ ...b, users: users.usersOnIp(b.ip) })),
+    access: users.accessInfo(),
+    yourIp: clientIp(req),
+  });
+  if (req.method === 'GET') return send(res, 200, info());
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 64 * 1024)) || '{}');
+  } catch {
+    throw httpError(400, 'Body must be JSON');
+  }
+  const who = cleanName(body.username);
+  const general = ['users/invite', 'users/invite/drop', 'users/ban', 'users/unban', 'users/access', 'users/access/signup'];
+  if (!general.includes(p) && !users.has(who)) throw httpError(404, 'No such user');
+  // Only the owner can act on the owner or on other admins (and only the owner makes or unmakes admins).
+  if (!general.includes(p) && !isOwner && (who === HUMAN || (users.get(who)?.role === 'admin' && who !== me.name))) throw httpError(403, 'Only the owner can change another admin');
+  switch (p) {
+    case 'users/rename': {
+      if (who === HUMAN) throw httpError(400, 'Change your own username in Settings → Profile');
+      let next;
+      try {
+        next = Users.checkName(body.to, { owner: isOwner }); // the owner may give any name; admins 3-30 characters
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      if (next !== who) {
+        const why = nameFree(next);
+        if (why) throw httpError(400, why);
+        try400(() => users.rename(who, next, { owner: isOwner }));
+        store.renameProfile(who, next);
+        store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
+        for (const c of clients) if (c.viewer?.name === who) c.end(); // their page reloads with the new name
+        broadcastState();
+      }
+      return send(res, 200, info());
+    }
+    case 'users/ban': {
+      let ip;
+      try {
+        ip = Users.checkIp(body.ip);
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      const mine = clientIp(req).toLowerCase().replace(/^::ffff:/, '');
+      if (ip.endsWith('*') ? mine.startsWith(ip.slice(0, -1)) : mine === ip) throw httpError(400, 'That is your own address: you would lock yourself out');
+      users.ban(ip, me.name, body.note);
+      // Close live connections from that address.
+      for (const c of clients) if (c.ip && users.banned(c.ip)) c.end();
+      return send(res, 200, info());
+    }
+    case 'users/unban':
+      users.unban(body.ip);
+      return send(res, 200, info());
+    case 'users/access':
+      if (!isOwner) throw httpError(403, 'Only the owner can change the access code');
+      try400(() => users.setAccess(body.code ? String(body.code) : null, { signup: body.signup === true }));
+      return send(res, 200, info());
+    case 'users/access/signup':
+      if (!isOwner) throw httpError(403, 'Only the owner can change the access code');
+      try400(() => users.setAccessSignup(body.on === true));
+      return send(res, 200, info());
+    case 'users/invite': {
+      const code = users.newInvite(me.name, { role: body.role, uses: body.uses, days: body.days });
+      return send(res, 200, { ...info(), code, link: `${PUBLIC_URL}/join?invite=${encodeURIComponent(code)}` });
+    }
+    case 'users/invite/drop':
+      users.dropInvite(String(body.id ?? ''));
+      return send(res, 200, info());
+    case 'users/role':
+      if (!isOwner) throw httpError(403, 'Only the owner can make or unmake admins');
+      if (who === HUMAN && body.role !== 'admin') throw httpError(400, 'The owner stays an admin');
+      try400(() => users.setRole(who, body.role));
+      broadcastState();
+      return send(res, 200, info());
+    case 'users/password':
+      try {
+        await users.setPassword(who, body.password, { dropKey: true });
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      return send(res, 200, info());
+    case 'users/logout':
+      users.endSessions(who);
+      return send(res, 200, info());
+    case 'users/remove':
+      if (who === HUMAN) throw httpError(400, 'The owner account cannot be removed');
+      try400(() => users.remove(who));
+      for (const c of clients) if (c.viewer?.name === who) c.end();
+      return send(res, 200, info());
+  }
+  throw httpError(404, 'Not found');
+}
+
+async function handleAdmin(req, res, url, me) {
   const p = url.pathname.slice('/api/admin/'.length);
   const q = url.searchParams;
+  if (p === 'users' || p.startsWith('users/')) return handleAdminUsers(req, res, p, me);
   if (req.method === 'GET') {
     switch (p) {
       case 'overview':
@@ -554,6 +1000,7 @@ async function handleAdmin(req, res, url) {
           host: HOST,
           port: PORT,
           token: Boolean(TOKEN),
+          users: USERS_MODE,
           supervised: process.env.CROSSTALK_SUPERVISED === '1',
           configFile: configFile ?? null,
           configTarget: configTarget(),
@@ -858,14 +1305,16 @@ function clearBackgrounds(keep) {
 }
 
 // You and the hub's agents and bots can have a profile.
-function profileTarget(raw) {
-  const name = cleanName(raw) || HUMAN;
-  if (name !== HUMAN && !store.agents.has(name)) throw httpError(404, `No one called @${name} here`);
+// With accounts on, people edit their own profile; admins can edit anyone's (agents and bots too).
+function profileTarget(raw, me = { name: HUMAN, role: 'admin' }) {
+  const name = cleanName(raw) || me.name;
+  if (name !== me.name && me.role !== 'admin') throw httpError(403, 'You can only change your own profile');
+  if (name !== me.name && name !== HUMAN && !store.agents.has(name)) throw httpError(404, `No one called @${name} here`);
   return name;
 }
 // POST /api/profile/image?name=<who>&slot=avatar|banner, body = the image (png, jpg, webp or gif, up to 10 MB)
-async function saveProfileImage(req, res, url) {
-  const name = profileTarget(url.searchParams.get('name'));
+async function saveProfileImage(req, res, url, me) {
+  const name = profileTarget(url.searchParams.get('name'), me);
   const slot = url.searchParams.get('slot') === 'banner' ? 'banner' : 'avatar';
   const buf = await readRaw(req, MAX_IMAGE_BYTES);
   let img;
@@ -903,23 +1352,45 @@ const server = http.createServer(async (req, res) => {
   try {
     if (!hostOk(req) || !originOk(req)) return send(res, 403, { error: 'Forbidden host or origin' });
     if (url.pathname === '/health') return send(res, 200, { ok: true, name: 'crosstalk', version: pkg.version });
+    // Banned addresses get nothing (Admin → Users → IP bans).
+    if (users?.banned(clientIp(req))) {
+      if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') return send(res, 403, { error: 'This address is banned from this hub' });
+      res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end('<!doctype html><meta charset="utf-8"><title>Crosstalk</title><body style="font:16px system-ui;background:#0a1124;color:#cfd8ef;display:grid;place-items:center;height:100vh;margin:0"><p>This address is banned from this Crosstalk hub.</p>');
+    }
+    if (url.pathname.startsWith('/api/auth/')) return await handleAuth(req, res, url);
     if (url.pathname === '/mcp') {
-      if (!authed(req, url)) return send(res, 401, { error: 'Missing or wrong token' });
-      return await handleMcp(req, res, url);
+      const me = whoIs(req, url);
+      if (!me) return unauthorized(res);
+      return await handleMcp(req, res, url, me);
     }
     if (url.pathname.startsWith('/api/')) {
-      if (!authed(req, url)) return send(res, 401, { error: 'Missing or wrong token' });
-      return await handleApi(req, res, url);
+      const me = whoIs(req, url);
+      if (!me) return unauthorized(res);
+      return await handleApi(req, res, url, me);
     }
     const bg = /^\/bg\/(custom\/)?([\w-][\w.-]*)$/.exec(url.pathname);
     if ((req.method === 'GET' || req.method === 'HEAD') && bg) {
       if (!bg[1]) return serveMedia(req, res, path.join(here, 'public', 'bg', bg[2]), 'public, max-age=86400');
-      if (!authed(req, url)) return send(res, 401, { error: 'Missing or wrong token' });
+      if (!authed(req, url)) return unauthorized(res);
       return serveMedia(req, res, path.join(BG_DIR, bg[2]), 'private, max-age=31536000, immutable');
     }
     if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
-      if (!authed(req, url)) return send(res, 401, { error: 'Missing or wrong token' });
+      if (!authed(req, url)) return unauthorized(res);
       return serveImage(res, url.pathname.slice('/files/'.length));
+    }
+    if (req.method === 'GET' && (url.pathname === '/login' || url.pathname === '/join')) {
+      if (!USERS_MODE) {
+        res.writeHead(302, { location: '/' });
+        return res.end();
+      }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(fs.readFileSync(path.join(here, 'public', 'login.html')));
+    }
+    // With accounts on, the pages send you to the login page first.
+    if (USERS_MODE && req.method === 'GET' && ['/', '/index.html', '/admin', '/admin.html'].includes(url.pathname) && !authed(req, url)) {
+      res.writeHead(302, { location: '/login?next=' + encodeURIComponent(url.pathname + url.search + '') });
+      return res.end();
     }
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -983,6 +1454,11 @@ server.listen(PORT, HOST, () => {
     '',
   ];
   console.log(lines.join('\n'));
+  if (USERS_MODE) {
+    const code = users.setupCode();
+    if (code) console.log(`  Accounts are on and nobody has signed up yet. Open ${PUBLIC_URL || base}/login and create the owner account @${HUMAN} with the setup code: ${code}\n`);
+    else console.log(`  Accounts: ${users.count()} (log in at ${PUBLIC_URL || base}/login)\n`);
+  }
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

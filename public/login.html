@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crosstalk · Log in</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0a1124">
+<script src="/theme.js"></script>
+<style>
+  :root { font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  html, body { margin: 0; min-height: 100%; color: var(--text); }
+  body { display: grid; place-items: center; min-height: 100vh; padding: 24px;
+    background: radial-gradient(900px 500px at 20% 10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent),
+                radial-gradient(700px 500px at 90% 90%, color-mix(in srgb, var(--accent) 8%, transparent), transparent); }
+  .card { width: min(400px, 100%); padding: 30px 28px 24px; border-radius: 18px; border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(14px);
+    box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .75), 0 2px 8px -2px rgba(0, 0, 0, .4); }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .brand img { width: 40px; height: 40px; border-radius: 10px; }
+  .brand b { font-size: 20px; letter-spacing: .2px; }
+  .brand span { display: block; color: var(--muted, color-mix(in srgb, var(--text) 60%, transparent)); font-size: 13px; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 18px; color: color-mix(in srgb, var(--text) 65%, transparent); font-size: 13.5px; }
+  label { display: block; font-size: 12.5px; font-weight: 600; margin: 12px 0 6px; color: color-mix(in srgb, var(--text) 80%, transparent); }
+  input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2, rgba(255, 255, 255, .04));
+    color: var(--text); font: inherit; outline: none; transition: border-color .15s, box-shadow .15s; }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  input[readonly] { opacity: .7; }
+  button { width: 100%; margin-top: 20px; padding: 11px; border: 0; border-radius: 10px; cursor: pointer; font: inherit; font-weight: 600;
+    background: var(--accent); color: var(--accent-ink, #fff); box-shadow: 0 8px 22px -10px var(--accent); transition: transform .12s, filter .12s; }
+  button:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  button:disabled { opacity: .6; cursor: default; transform: none; }
+  .err { margin-top: 14px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; background: rgba(230, 80, 80, .12); border: 1px solid rgba(230, 80, 80, .35); }
+  .hint { margin-top: 16px; font-size: 12.5px; color: color-mix(in srgb, var(--text) 55%, transparent); text-align: center; }
+  [hidden] { display: none !important; }
+  .hint.app { margin-top: 10px; }
+  .hint a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .hint a:hover { text-decoration: underline; }
+  #appHow { margin-top: 8px; text-align: left; line-height: 1.55; }
+</style>
+</head>
+<body>
+<form class="card" id="form" autocomplete="on">
+  <div class="brand"><img src="/icon.png" alt=""><div><b>Crosstalk</b><span id="where"></span></div></div>
+  <h1 id="title">Log in</h1>
+  <p class="sub" id="sub">Welcome back.</p>
+  <div id="codeRow" hidden><label for="code">Setup code</label><input id="code" autocomplete="off" spellcheck="false" placeholder="From the hub's log"></div>
+  <div id="gateRow" hidden><label for="gcode">Access code</label><input id="gcode" type="password" autocomplete="off" spellcheck="false" placeholder="Ask the hub's owner"></div>
+  <div id="credRows">
+  <label for="username">Username</label>
+  <input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="off" required maxlength="40">
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required minlength="8">
+  <div id="againRow" hidden><label for="again">Password again</label><input id="again" type="password" autocomplete="new-password" minlength="8"></div>
+  </div>
+  <div class="err" id="err" hidden></div>
+  <button id="go" type="submit">Log in</button>
+  <div class="hint" id="hint">No account? Ask the hub's admin for an invite link.</div>
+  <div class="hint" id="toggleRow" hidden><a href="#" id="toggle">No account yet? Create one</a></div>
+  <div class="hint app" id="appRow"><a href="#" id="getApp">Get the Crosstalk app</a><div id="appHow" hidden></div></div>
+</form>
+<script>
+const $ = (s) => document.querySelector(s);
+const qs = new URLSearchParams(location.search);
+const invite = qs.get('invite') || '';
+// Only go back to a page on this hub (no //evil.com, /\evil.com or other tricks).
+const next = (() => {
+  try {
+    const u = new URL(qs.get('next') || '/', location.origin);
+    return u.origin === location.origin && u.pathname !== '/login' && u.pathname !== '/join' ? u.pathname + u.search + u.hash : '/';
+  } catch { return '/'; }
+})();
+let mode = 'login';
+$('#where').textContent = location.host;
+
+let canSignup = false;
+function setMode(m, info = {}) {
+  mode = m;
+  const signup = m !== 'login' && m !== 'gate';
+  const gate = m === 'gate';
+  $('#gateRow').hidden = !gate;
+  $('#gcode').required = gate;
+  $('#credRows').hidden = gate;
+  $('#username').required = !gate;
+  $('#password').required = !gate;
+  $('#againRow').hidden = !signup;
+  $('#again').required = signup;
+  $('#codeRow').hidden = m !== 'setup';
+  $('#code').required = m === 'setup';
+  $('#password').autocomplete = signup ? 'new-password' : 'current-password';
+  $('#hint').hidden = m !== 'login' || canSignup;
+  $('#toggleRow').hidden = !canSignup || (m !== 'login' && m !== 'signup');
+  $('#toggle').textContent = m === 'signup' ? 'Have an account? Log in' : 'No account yet? Create one';
+  showErr('');
+  if (m === 'gate') {
+    $('#title').textContent = 'Members only';
+    $('#sub').textContent = 'This Crosstalk hub is private. Enter the access code to continue.';
+    $('#go').textContent = 'Continue';
+  } else if (m === 'login') {
+    $('#title').textContent = 'Log in';
+    $('#sub').textContent = 'Welcome back.';
+    $('#go').textContent = 'Log in';
+  } else if (m === 'signup') {
+    $('#title').textContent = 'Create your account';
+    $('#sub').textContent = 'Pick a username (3 to 30 letters, digits, - _ .) and a password.';
+    $('#go').textContent = 'Create account';
+  } else if (m === 'setup') {
+    $('#title').textContent = 'Set up this hub';
+    $('#sub').textContent = 'Create the owner account. The setup code is printed in the hub\'s log the first time it starts.';
+    $('#username').value = info.owner || '';
+    $('#username').readOnly = true;
+    $('#go').textContent = 'Create owner account';
+  } else if (m === 'join') {
+    $('#title').textContent = 'Join Crosstalk';
+    $('#sub').textContent = info.by ? `@${info.by} invited you. Pick a username and a password.` : 'Pick a username and a password.';
+    $('#go').textContent = 'Create account';
+  }
+}
+function showErr(t) { $('#err').textContent = t; $('#err').hidden = !t; }
+
+async function init() {
+  const me = await fetch('/api/auth/me').then((r) => r.json()).catch(() => ({}));
+  if (me.name) return location.replace(next);
+  if (me.setup) return setMode('setup', me);
+  canSignup = Boolean(me.signup);
+  if (invite) {
+    const i = await fetch('/api/auth/invite?code=' + encodeURIComponent(invite)).then((r) => r.json()).catch(() => ({}));
+    if (i.ok) { setMode('join', i); return $('#username').focus(); }
+    showErr('That invite link is not valid any more. Ask for a new one, or log in if you have an account.');
+  }
+  if (me.gate) { setMode('gate'); return $('#gcode').focus(); }
+  setMode('login');
+  (mode === 'setup' ? $('#code') : $('#username')).focus();
+}
+init();
+$('#toggle').addEventListener('click', (e) => { e.preventDefault(); setMode(mode === 'signup' ? 'login' : 'signup'); $('#username').focus(); });
+
+// Install this hub as an app (its own window and icon, already pointed at this address).
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+if (matchMedia('(display-mode: standalone)').matches) $('#appRow').hidden = true;
+$('#getApp').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (installEvt) {
+    try { await installEvt.prompt(); } catch {}
+    installEvt = null;
+    return;
+  }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  $('#appHow').innerHTML = ios
+    ? 'On iPhone / iPad (Safari): tap <b>Share</b>, then <b>Add to Home Screen</b>.'
+    : 'In <b>Edge</b> or <b>Chrome</b>: click the install icon at the right end of the address bar, or menu ⋯ → <b>Apps</b> → <b>Install Crosstalk</b>. On Android: menu ⋮ → <b>Install app</b>.';
+  $('#appHow').hidden = false;
+});
+
+$('#form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showErr('');
+  if (mode === 'gate') {
+    $('#go').disabled = true;
+    try {
+      const r = await fetch('/api/auth/gate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: $('#gcode').value }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.statusText);
+      $('#gcode').value = '';
+      await init();
+    } catch (err) { showErr(err.message); }
+    $('#go').disabled = false;
+    return;
+  }
+  const username = $('#username').value.trim().toLowerCase();
+  const password = $('#password').value;
+  if (mode !== 'login') {
+    if (password.length < 8) return showErr('Use a password of at least 8 characters.');
+    if (password !== $('#again').value) return showErr('The two passwords are not the same.');
+  }
+  const body = mode === 'setup' ? { code: $('#code').value.trim(), username, password }
+    : mode === 'join' ? { invite, username, password } : { username, password };
+  const route = mode === 'setup' ? 'setup' : mode === 'join' ? 'register' : mode === 'signup' ? 'signup' : 'login';
+  $('#go').disabled = true;
+  try {
+    const r = await fetch('/api/auth/' + route, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    location.replace(mode === 'login' ? next : '/');
+  } catch (err) {
+    showErr(err.message);
+    $('#go').disabled = false;
+  }
+});
+</script>
+</body>
+</html>

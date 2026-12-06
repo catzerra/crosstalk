@@ -112,6 +112,7 @@
   <div class="brand"><img src="/icon.png" alt="">Crosstalk</div>
   <div class="sub">Admin panel <span id="ver"></span></div>
   <div class="tab" data-tab="overview">Overview</div>
+  <div class="tab" data-tab="users" id="usersTab" hidden>Users</div>
   <div class="tab" data-tab="agents">Agents</div>
   <div class="tab" data-tab="bots">Bots</div>
   <div class="tab" data-tab="rooms">Rooms</div>
@@ -138,6 +139,31 @@
     </div>
     <h2>Connected MCP sessions</h2>
     <div id="ovSessions"></div>
+  </section>
+
+  <section id="tab-users" hidden>
+    <h1>Users</h1>
+    <p class="lead">People who log in to this hub. Make an <b>invite link</b> and send it to someone: they open it, pick a username and a password, and they're in. <b>Admins</b> can use this panel, bots, shared rooms and channels; <b>members</b> chat, run workshops and use tasks and the Playbook. Direct messages with a person in them are private to the people in them.</p>
+    <h2>Invite someone</h2>
+    <div class="row">
+      <select id="invRole"><option value="member">as a member</option><option value="admin">as an admin</option></select>
+      <select id="invUses"><option value="1">one person</option><option value="5">up to 5 people</option><option value="20">up to 20 people</option></select>
+      <select id="invDays"><option value="1">valid 1 day</option><option value="7" selected>valid 7 days</option><option value="30">valid 30 days</option></select>
+      <button class="primary" id="invMake">Make invite link</button>
+    </div>
+    <div id="invLink"></div>
+    <div id="invTable"></div>
+    <h2>Accounts</h2>
+    <div id="usersTable"></div>
+
+    <h2>Access code</h2>
+    <p class="dim small">Makes the hub exclusive: people must type the code before they even see the login page (logged-in people stay in; invite links still work). Optionally, anyone with the code can make their own account. Only the owner can change it.</p>
+    <div id="accessBox"></div>
+
+    <h2>IP bans</h2>
+    <p class="dim small">A banned address gets nothing from this hub: no login page, no chat, no agents. Use a full address (<span class="mono">203.0.113.7</span>) or a range with <span class="mono">*</span> (<span class="mono">203.0.113.*</span>). Each person's recent addresses are listed under Accounts. <span id="yourIp"></span></p>
+    <div class="row"><input id="banIp" placeholder="203.0.113.7 or 203.0.113.*" style="width:240px"><input id="banNote" class="grow" placeholder="Note (optional), e.g. spam"><button class="danger" id="banAdd">Ban address</button></div>
+    <div id="bansTable"></div>
   </section>
 
   <section id="tab-agents" hidden>
@@ -250,6 +276,8 @@ const roomLabel = (r) => r.startsWith('dm:') ? 'DM ' + r.slice(3).split('+').map
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? { headers: AUTH } : { method: 'POST', headers: { ...AUTH, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.login) location.href = '/login?next=' + encodeURIComponent('/admin' + location.hash);
+  if (res.status === 403 && data.error === 'Only an admin can do that') location.href = '/';
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
@@ -274,8 +302,97 @@ function showTab(name) {
   if (name === 'logs') loadLogs();
   if (name === 'playbook') loadNotes();
   if (name === 'updates') loadUpdates();
+  if (name === 'users') loadUsers();
   render();
 }
+
+// ---------- users (hubs with accounts) ----------
+let UA = null;
+async function loadUsers() {
+  try { UA = await api('/api/admin/users'); renderUsers(); } catch (e) { $('#usersTable').innerHTML = `<p class="dim">${esc(e.message)}</p>`; }
+}
+function renderUsers() {
+  if (!UA) return;
+  // The owner can change everyone; other admins only members.
+  const canTouch = (u) => UA.isOwner ? u.username !== UA.owner || false : u.role !== 'admin' || u.username === UA.me;
+  $('#usersTable').innerHTML = table(['User', 'Role', 'Last seen', 'Addresses', ''], UA.users.map((u) => `<tr>
+    <td><b>@${esc(u.username)}</b>${u.username === UA.owner ? ' <span class="pill">owner</span>' : ''}${u.hasKey ? ' <span class="pill" title="Has an agent key">agent key</span>' : ''}<div class="dim small">joined ${when(u.created)} · ${u.sessions} device${u.sessions === 1 ? '' : 's'}</div></td>
+    <td>${u.username === UA.owner ? '<b>owner</b>' : UA.isOwner ? `<select data-urole="${esc(u.username)}"><option value="member" ${u.role === 'member' ? 'selected' : ''}>member</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>admin</option></select>` : esc(u.role)}</td>
+    <td class="small">${ago(u.lastSeen)}</td>
+    <td class="small mono">${(u.ips || []).map((ip) => `<div>${esc(ip)}${u.username === UA.owner || ip === UA.yourIp ? '' : ` <button class="danger" style="padding:0 6px;font-size:11px" data-banip="${esc(ip)}" data-banwho="${esc(u.username)}">Ban</button>`}</div>`).join('') || '<span class="dim">-</span>'}</td>
+    <td class="acts">${canTouch(u) && u.username !== UA.owner ? `<button data-uren="${esc(u.username)}">Rename</button><button data-upass="${esc(u.username)}">Set password</button><button data-uout="${esc(u.username)}">Log out</button><button class="danger" data-udel="${esc(u.username)}">Remove</button>` : u.username === UA.owner ? '<span class="dim small">rename yourself in Settings → Profile</span>' : ''}</td></tr>`));
+  $('#yourIp').innerHTML = UA.yourIp ? `Your address now: <span class="mono">${esc(UA.yourIp)}</span> (you can't ban it).` : '';
+  $('#bansTable').innerHTML = table(['Address', 'Used by', 'Note', 'Banned', ''], UA.bans.map((b) => `<tr><td class="mono">${esc(b.ip)}</td><td class="small">${b.users.map((x) => '@' + esc(x)).join(', ') || '<span class="dim">-</span>'}</td><td class="small">${esc(b.note || '')}</td><td class="small">${when(b.at)} by @${esc(b.by)}</td><td class="acts"><button data-unban="${esc(b.ip)}">Unban</button></td></tr>`), 'No banned addresses.');
+  const a = UA.access;
+  $('#accessBox').innerHTML = !UA.isOwner
+    ? `<p>${a.on ? 'On' : 'Off'}${a.on && a.signup ? ' · sign-up with the code is allowed' : ''}.</p>`
+    : `<div class="row"><span class="pill" style="${a.on ? 'color:var(--ok)' : ''}">${a.on ? 'On · code starts with ' + esc(a.hint) + '…' : 'Off: anyone can see the login page'}</span>
+        <input id="accCode" type="text" autocomplete="off" placeholder="${a.on ? 'New code' : 'Pick a code (4+ characters)'}" style="width:220px">
+        <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="accSignup" ${a.signup ? 'checked' : ''}> people with the code can make their own account</label>
+        <button class="primary" id="accSave">${a.on ? 'Change code' : 'Turn on'}</button>${a.on ? '<button class="danger" id="accOff">Turn off</button>' : ''}</div>`;
+  $('#invTable').innerHTML = UA.invites.length ? '<h2>Open invites</h2>' + table(['Invite', 'Role', 'Uses left', 'Expires', ''], UA.invites.map((i) => `<tr><td class="mono">${esc(i.hint)}…</td><td>${esc(i.role)}</td><td>${i.uses}</td><td class="small">${when(i.exp)}</td><td class="acts"><button class="danger" data-invdrop="${esc(i.id)}">Cancel</button></td></tr>`)) : '';
+}
+$('#invMake').addEventListener('click', async () => {
+  try {
+    UA = await api('/api/admin/users/invite', { role: $('#invRole').value, uses: Number($('#invUses').value), days: Number($('#invDays').value) });
+    const link = UA.link.startsWith('http') ? UA.link : location.origin + UA.link;
+    $('#invLink').innerHTML = `<div class="warnbox">Send this link (it is shown only now):<br><span class="mono" style="user-select:all;word-break:break-all">${esc(link)}</span> <button id="invCopy">Copy</button></div>`;
+    $('#invCopy').onclick = () => navigator.clipboard.writeText(link).then(() => toast('Copied'));
+    renderUsers();
+  } catch (e) { toast(e.message, true); }
+});
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'accSignup' && UA?.access?.on) {
+    try { UA = await api('/api/admin/users/access/signup', { on: e.target.checked }); toast(e.target.checked ? 'People with the code can sign up' : 'Sign-up with the code is off'); renderUsers(); } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const sel = e.target.closest('[data-urole]');
+  if (!sel) return;
+  try { UA = await api('/api/admin/users/role', { username: sel.dataset.urole, role: sel.value }); toast('Role saved'); renderUsers(); } catch (err) { toast(err.message, true); loadUsers(); }
+});
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-upass], [data-uout], [data-udel], [data-invdrop], [data-uren], [data-banip], [data-unban], #banAdd, #accSave, #accOff');
+  if (!b) return;
+  try {
+    if (b.id === 'banAdd' || b.dataset.banip) {
+      const ip = b.dataset.banip || $('#banIp').value.trim();
+      if (!ip) return toast('Type an address to ban', true);
+      if (b.dataset.banip && !confirm(`Ban ${ip}? Everyone using that address (including @${b.dataset.banwho}) is shut out of the hub.`)) return;
+      UA = await api('/api/admin/users/ban', { ip, note: b.dataset.banip ? 'used by @' + b.dataset.banwho : $('#banNote').value });
+      $('#banIp').value = ''; $('#banNote').value = '';
+      toast(`${ip} is banned`); return renderUsers();
+    }
+    if (b.dataset.unban) { UA = await api('/api/admin/users/unban', { ip: b.dataset.unban }); toast('Unbanned'); return renderUsers(); }
+    if (b.id === 'accSave') {
+      const code = $('#accCode').value.trim();
+      if (!code) return toast('Type a code first', true);
+      UA = await api('/api/admin/users/access', { code, signup: $('#accSignup').checked });
+      toast('Access code saved. Share it with the people who should get in.'); return renderUsers();
+    }
+    if (b.id === 'accOff') {
+      if (!confirm('Turn the access code off? Anyone with the address will see the login page again.')) return;
+      UA = await api('/api/admin/users/access', { code: null }); toast('Access code off'); return renderUsers();
+    }
+    if (b.dataset.uren) {
+      const to = prompt(`New username for @${b.dataset.uren}${UA.isOwner ? ' (any name up to 40 characters)' : ' (3 to 30 characters)'}:`, b.dataset.uren);
+      if (!to || to === b.dataset.uren) return;
+      UA = await api('/api/admin/users/rename', { username: b.dataset.uren, to }); toast('Renamed'); return renderUsers();
+    }
+    if (b.dataset.upass) {
+      const pw = prompt(`New password for @${b.dataset.upass} (8+ characters). Their devices are logged out; tell them the new password.`);
+      if (!pw) return;
+      UA = await api('/api/admin/users/password', { username: b.dataset.upass, password: pw }); toast('Password set');
+    } else if (b.dataset.uout) {
+      UA = await api('/api/admin/users/logout', { username: b.dataset.uout }); toast(`@${b.dataset.uout} was logged out everywhere`);
+    } else if (b.dataset.udel) {
+      if (!confirm(`Remove @${b.dataset.udel}? They can't log in any more; their messages stay.`)) return;
+      UA = await api('/api/admin/users/remove', { username: b.dataset.udel }); toast('Removed');
+    } else if (b.dataset.invdrop) {
+      UA = await api('/api/admin/users/invite/drop', { id: b.dataset.invdrop }); toast('Invite cancelled');
+    }
+    renderUsers();
+  } catch (err) { toast(err.message, true); }
+});
 document.querySelectorAll('nav .tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
 // ---------- overview data ----------
@@ -284,6 +401,7 @@ let downSince = 0;
 async function refresh() {
   try {
     O = await api('/api/admin/overview');
+    $('#usersTab').hidden = !O.users;
     if (downSince) { downSince = 0; $('#down').classList.remove('show'); if (tab === 'config') loadConfig(); }
     render();
   } catch (e) {
