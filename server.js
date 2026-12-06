@@ -92,6 +92,7 @@ const snapshot = () => ({
   update: updateBrief(),
   accounts: accounts.info(),
   shares: sync.info(),
+  people: sync.dirInfo(),
   profiles: store.state.profiles,
   supervised: process.env.CROSSTALK_SUPERVISED === '1',
   maxAutoTurns: bots.maxAutoTurns,
@@ -251,6 +252,18 @@ async function handleApi(req, res, url) {
     if (p === '/api/events') return events(req, res);
     if (p === '/api/update') return send(res, 200, updateBrief());
     if (p === '/api/share/defaults') return send(res, 200, await shareDefaults());
+    // People: your circle's directory (lib/sync.js) plus the agents and bots on this hub.
+    if (p === '/api/people') {
+      const q = String(url.searchParams.get('q') ?? '').trim().toLowerCase().replace(/@/g, '');
+      const agents = store.listAgents().filter((a) => a.kind !== 'human' && (!q || a.name.includes(q) || String(store.profileOf(a.name)?.display ?? '').toLowerCase().includes(q))).map((a) => ({ name: a.name, kind: a.kind, display: store.profileOf(a.name)?.display || '' }));
+      const info = sync.dirInfo();
+      if (!info.configured) return send(res, 200, { ...info, people: [], agents });
+      try {
+        return send(res, 200, { ...info, people: await sync.dirSearch(q), agents });
+      } catch (e) {
+        return send(res, 200, { ...info, people: [], agents, error: e.message });
+      }
+    }
     if (p === '/api/tasks') return send(res, 200, store.listTasks({ room: q0(url, 'room'), status: url.searchParams.get('status') || null }));
     if (p === '/api/messages') {
       const q = url.searchParams;
@@ -377,6 +390,9 @@ async function handleApi(req, res, url) {
       if (next === HUMAN) return send(res, 200, { username: HUMAN, restart: false });
       const taken = new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', ...bots.names()]);
       if (taken.has(next) || (store.agents.has(next) && store.agents.get(next).kind !== 'human')) throw httpError(400, `@${next} is already used by an agent or bot here`);
+      await sync.dirCheckName(next).catch((e) => {
+        throw httpError(400, e.message);
+      });
       setEnvValue('CROSSTALK_HUMAN', next);
       store.renameProfile(HUMAN, next);
       const supervised = process.env.CROSSTALK_SUPERVISED === '1';
@@ -384,6 +400,26 @@ async function handleApi(req, res, url) {
       if (supervised) stopHub(RESTART_CODE);
       return;
     }
+    case '/api/people/setup':
+      if (body.token) setEnvValue('CROSSTALK_SYNC_TOKEN', cleanSecret(body.token));
+      try {
+        const relay = body.relay?.k === 'dir' ? { k: 'dir', dir: String(body.relay.dir ?? '') } : { k: 'gh', repo: String(body.relay?.repo ?? '') };
+        return send(res, 200, await sync.dirSetup({ relay, listed: body.listed !== false }));
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+    case '/api/people/invite':
+      try {
+        return send(res, 200, await sync.dirInvite(String(body.username ?? ''), normRoom(body.room)));
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+    case '/api/people/answer':
+      try {
+        return send(res, 200, await sync.dirAnswer(String(body.id ?? ''), body.accept === true));
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
     // ---------- shared rooms (lib/sync.js) ----------
     case '/api/share': {
       const room = normRoom(body.room);

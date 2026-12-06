@@ -229,6 +229,20 @@
   .pf-who { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
   .pf-who button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; }
   .pf-who button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel2)); }
+  #peopleDlg { width: min(560px, 94vw); }
+  .ppl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; } .ppl-head h3 { margin: 0; }
+  #pplBody label { display: block; margin: 12px 0 6px; font-weight: 600; } #pplBody select, #pplBody input[type=text], #pplBody input[type=password] { width: 100%; }
+  #pplBody .ppl-check { font-weight: 400; display: flex; gap: 8px; align-items: center; }
+  .ppl-bar { display: flex; gap: 8px; align-items: center; } .ppl-bar input { flex: 1; min-width: 0; } .ppl-bar select { width: auto; max-width: 45%; }
+  .ppl-sec { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 12px 0 4px; }
+  .ppl-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 10px; }
+  .ppl-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+  .ppl-row .av { width: 36px; height: 36px; border-radius: 10px; font-size: 15px; }
+  .ppl-row .who { flex: 1; min-width: 0; line-height: 1.3; } .ppl-row .who b { display: block; } .ppl-row .who span { color: var(--dim); font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sechead .grow { flex: 1; }
+  .invite { margin: 4px 10px 8px; padding: 10px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); font-size: 13px; }
+  .invite .t { display: flex; gap: 8px; align-items: flex-start; } .invite .t svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--accent); }
+  .invite .a { display: flex; gap: 6px; margin-top: 8px; }
   .pf-who .av { width: 24px; height: 24px; border-radius: 50%; font-size: 11px; }
   .av.p-claude { background: #f3e3d1; color: #d6633a; } .av.p-codex { background: #10141c; color: #e9edf5; box-shadow: inset 0 0 0 1px var(--line); }
   .av.p-gemini { background: #0e1630; color: #9db5ff; box-shadow: inset 0 0 0 1px var(--line); } .av.p-sys { background: var(--panel2); color: var(--dim); }
@@ -533,7 +547,8 @@
 
   <nav id="side">
     <div id="sideScroll">
-      <div class="sechead">Rooms <button class="icon-btn" id="newRoom" title="New room" data-i="plus"></button></div>
+      <div id="invites"></div>
+      <div class="sechead">Rooms <span class="grow"></span><button class="icon-btn" id="findPeople" title="Find people and add them to a room" data-i="user"></button><button class="icon-btn" id="newRoom" title="New room" data-i="plus"></button></div>
       <div id="rooms" class="list"></div>
       <div class="sechead">Direct messages</div>
       <div id="dms" class="list"></div>
@@ -656,6 +671,8 @@
   </form>
 </dialog>
 
+<dialog id="peopleDlg"><div class="ppl-head"><h3>Find people</h3><button type="button" class="icon-btn" id="pplClose" title="Close" data-i="x"></button></div><div id="pplBody"></div></dialog>
+
 <dialog id="profDlg"><div id="profBody"></div></dialog>
 
 <dialog id="setDlg">
@@ -726,6 +743,8 @@ const fileUrl = (id) => `/files/${encodeURIComponent(id)}${TOKEN ? '?token=' + e
 const P = () => CTTheme.prefs;
 
 let S = { agents: [], rooms: [], bots: [], notes: [], tasks: [], human: 'human', workshops: [], workshopInfo: [], templates: [], roles: [] };
+let pplRoom = '', pplTimer = null, pplSeq = 0, pplDefaults = null, invitesSeen = null;
+let pageStamp = '', reloadHinted = false; // version|username the page was loaded with
 let current = decodeURIComponent(location.hash.slice(1)) || localStorage.ctRoom || 'general';
 const QS = new URLSearchParams(location.search);
 let ptab = (['workshop', 'tasks', 'agents', 'playbook'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
@@ -894,6 +913,7 @@ function renderSide() {
     return `<div class="item ${r.name === current ? 'active' : ''}" data-room="${esc(r.name)}" title="${esc(r.topic || '')}">${ic}<span class="lbl">${esc(roomLabel(r.name, false))}</span>${shared}${floor}${live}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
   };
   glide(setHtml('#rooms', rooms.map(item).join('')));
+  renderInvites();
   glide(setHtml('#dms', dms.map(item).join('') || '<div class="item muted">Click DM on an agent to start one</div>'));
   const online = S.agents.filter((a) => a.name !== S.human && a.online).length;
   $('#agCount').textContent = `${online}/${S.agents.filter((a) => a.name !== S.human).length}`;
@@ -1088,6 +1108,15 @@ function connect() {
   const es = new EventSource('/api/events' + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : ''));
   es.addEventListener('state', (e) => {
     S = JSON.parse(e.data);
+    // After an update (or a username change) the hub serves a new page: load it, keeping any half-typed message.
+    const stamp = S.version + '|' + S.human;
+    if (!pageStamp) pageStamp = stamp;
+    else if (stamp !== pageStamp) {
+      saveDraft();
+      if (!document.querySelector('dialog[open]')) return location.reload();
+      if (!reloadHinted) { reloadHinted = true; toast('Crosstalk was updated: close this dialog and it reloads', 'ok'); }
+      $$('dialog').forEach((d) => d.addEventListener('close', () => location.reload(), { once: true }));
+    }
     S.tasks ??= []; S.workshopInfo ??= [];
     if (!S.rooms.some((r) => r.name === current) && !dmParties(current)) current = 'general';
     renderSide(); renderHeader(); renderPanel(); renderUpdate();
@@ -1529,6 +1558,7 @@ $('#roomMenuBtn').onclick = (e) => menu(e.currentTarget, [
   ...(dmParties(current) ? [] : shareOf(current)
     ? [{ icon: 'share', label: 'Shared room: invite & status', run: () => sharedInfo(current) }, { icon: 'refresh', label: 'Sync now', run: () => api('/api/share/sync', { room: current }).then((x) => toast(x.error ? 'Sync problem: ' + x.error : 'Synced', x.error ? '' : 'ok')).catch(showError) }, { icon: 'x', label: 'Stop sharing this room…', danger: true, run: () => stopSharing(current) }]
     : [{ icon: 'share', label: 'Share this room…', run: () => shareRoom(current) }]),
+  ...(dmParties(current) ? [] : [{ icon: 'user', label: 'Add people…', run: () => openPeople(current) }]),
   { icon: 'download', label: 'Join a shared room…', run: () => joinShared() },
   '-',
   { icon: 'download', label: 'Export as Markdown', run: exportRoom },
@@ -2061,6 +2091,104 @@ function profileTab() {
     </div>`;
 }
 
+// ---------- people: find someone by @username and add them to a room ----------
+$('#findPeople').onclick = () => openPeople(current);
+function openPeople(room) {
+  pplRoom = room && !dmParties(room) ? room : (!dmParties(current) ? current : 'general');
+  $('#peopleDlg').showModal();
+  renderPeople();
+  setTimeout(() => $('#pplQ')?.focus(), 40);
+}
+function personRow(p) {
+  const pr = { display: p.display, avatar: p.avatar, color: p.color };
+  return `<div class="ppl-row">${avatar(p.username, false, pr)}<div class="who"><b>${esc(p.display || p.username)}</b><span>@${esc(p.username)}${p.about ? ' · ' + esc(p.about) : ''}</span></div>${p.me ? '<span class="tag">you</span>' : `<button type="button" class="btn sm primary" data-pplinvite="${esc(p.username)}">${icon('plus')}Add to #${esc(pplRoom)}</button>`}</div>`;
+}
+async function renderPeople() {
+  const info = S.people || { configured: false };
+  const body = $('#pplBody');
+  if (!info.configured) {
+    pplDefaults ??= await api('/api/share/defaults').catch(() => ({}));
+    const d = pplDefaults;
+    body.innerHTML = `<div class="hint">Crosstalk has no central server, so people find each other through a <b>people directory</b> that your circle shares: the same kind of place shared rooms use. Each person's Crosstalk lists their @username, display name and picture there, and a username can be taken only once in it. Room invites land in each person's inbox there.</div>
+      <label>Where the directory lives</label>
+      <select id="pplKind"><option value="gh" ${d.github ? 'selected' : ''}>A private GitHub repository${d.github ? '' : ' (needs a GitHub sign-in or token)'}</option><option value="dir" ${d.github ? '' : 'selected'}>A folder everyone sees (OneDrive, Google Drive, Dropbox, network share)</option></select>
+      <label>GitHub repository (owner/name) <span class="dim">or</span> folder path</label>
+      <input type="text" id="pplWhere" value="${esc(d.github ? d.repo || '' : '')}" placeholder="you/crosstalk-rooms  or  C:\\Users\\you\\OneDrive\\Crosstalk shared">
+      ${d.github ? '' : '<label>GitHub token (only for a repository, if Git has no GitHub sign-in)</label><input type="password" id="pplToken" autocomplete="off" placeholder="github_pat_…">'}
+      <label class="ppl-check"><input type="checkbox" id="pplListed" checked> List me as <b>@${esc(S.human)}</b> so others can find me</label>
+      <div class="hint">Everyone who should find each other picks the same repository or folder (invite them to the repository on GitHub, or share the folder). ${S.human === 'human' ? 'Tip: pick a real username first in Settings → Profile; "@human" is the default.' : ''}</div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn primary" id="pplSetup">Set up directory</button></div>`;
+    return;
+  }
+  const rooms = S.rooms.filter((r) => !r.dm).map((r) => r.name);
+  if (!rooms.includes(pplRoom)) pplRoom = 'general';
+  body.innerHTML = `<div class="ppl-bar"><input type="search" id="pplQ" placeholder="Search @username or name" autocomplete="off" value="${esc($('#pplQ')?.value || '')}"><label class="dim" style="white-space:nowrap">Add to</label><select id="pplRoom">${rooms.map((r) => `<option value="${esc(r)}" ${r === pplRoom ? 'selected' : ''}>#${esc(r)}</option>`).join('')}</select></div>
+    <div class="hint" style="margin:6px 0 10px">Directory: ${esc(info.relay)} · you are <b>@${esc(info.username)}</b> ${info.listed ? '(listed)' : '(not listed)'}${info.error ? `<br><span style="color:var(--warn)">${esc(info.error)}</span>` : ''} · <a href="#" id="pplChange">change</a></div>
+    <div id="pplList"><div class="dim">Searching…</div></div>`;
+  if (!document.activeElement?.matches?.('#peopleDlg input, #peopleDlg select')) $('#pplQ').focus();
+  searchPeople();
+}
+function searchPeople() {
+  clearTimeout(pplTimer);
+  pplTimer = setTimeout(async () => {
+    const seq = ++pplSeq, q = $('#pplQ')?.value || '';
+    try {
+      const r = await api('/api/people?q=' + encodeURIComponent(q));
+      if (seq !== pplSeq || !$('#pplList')) return;
+      const people = r.people.length ? r.people.map(personRow).join('') : `<div class="dim" style="padding:8px 2px">${q ? 'No one in the directory matches that.' : 'No one is listed yet. Ask your friends to set up the same directory.'}</div>`;
+      const agents = r.agents.length ? `<div class="ppl-sec">On this hub</div>` + r.agents.slice(0, 12).map((a) => `<div class="ppl-row">${avatar(a.name)}<div class="who"><b>${esc(a.display || displayName(a.name))}</b><span>@${esc(a.name)} · ${a.kind === 'bot' ? 'bot' : 'agent'}</span></div><button type="button" class="btn sm" data-pplmention="${esc(a.name)}">${icon('at')}Mention in #${esc(pplRoom)}</button></div>`).join('') : '';
+      $('#pplList').innerHTML = `<div class="ppl-sec">People${r.error ? ` <span style="color:var(--warn)">· ${esc(r.error)}</span>` : ''}</div>${people}${agents}`;
+    } catch (e) { if ($('#pplList')) $('#pplList').innerHTML = `<div style="color:var(--warn)">${esc(e.message)}</div>`; }
+  }, 220);
+}
+$('#peopleDlg').addEventListener('input', (e) => { if (e.target.id === 'pplQ') searchPeople(); });
+$('#peopleDlg').addEventListener('change', (e) => { if (e.target.id === 'pplRoom') { pplRoom = e.target.value; searchPeople(); } });
+$('#peopleDlg').addEventListener('click', async (e) => {
+  if (e.target === $('#peopleDlg') || e.target.closest('#pplClose')) return $('#peopleDlg').close();
+  if (e.target.closest('#pplChange')) { e.preventDefault(); S.people = { ...S.people, configured: false }; pplDefaults = null; return renderPeople(); }
+  const b = e.target.closest('#pplSetup');
+  if (b) {
+    const kind = $('#pplKind').value, where = $('#pplWhere').value.trim();
+    if (!where) return toast(kind === 'gh' ? 'Type the repository (owner/name)' : 'Type the folder path', 'bad');
+    b.disabled = true;
+    try {
+      S.people = await api('/api/people/setup', { relay: kind === 'gh' ? { k: 'gh', repo: where } : { k: 'dir', dir: where }, listed: $('#pplListed').checked, token: $('#pplToken')?.value || undefined });
+      toast('People directory ready', 'ok');
+      renderPeople();
+    } catch (err) { showError(err); b.disabled = false; }
+    return;
+  }
+  const inv = e.target.closest('[data-pplinvite]');
+  if (inv) {
+    inv.disabled = true;
+    try {
+      const r = await api('/api/people/invite', { username: inv.dataset.pplinvite, room: pplRoom });
+      inv.innerHTML = icon('check') + 'Invited';
+      toast(`Invited @${r.invited} to #${r.room}. It shows up in their Crosstalk within a minute.`, 'ok');
+    } catch (err) { showError(err); inv.disabled = false; }
+    return;
+  }
+  const men = e.target.closest('[data-pplmention]');
+  if (men) { $('#peopleDlg').close(); if (current !== pplRoom) switchRoom(pplRoom); setTimeout(() => { input.value += (input.value && !input.value.endsWith(' ') ? ' ' : '') + '@' + men.dataset.pplmention + ' '; input.focus(); autosize(); }, 80); }
+});
+// invites to you: a strip above the room list, plus a toast when one arrives
+function renderInvites() {
+  const list = S.people?.invites || [];
+  setHtml('#invites', list.map((i) => `<div class="invite"><div class="t">${icon('share')}<span><b>${esc(i.display || '@' + i.from)}</b> invited you to <b>#${esc(i.room)}</b></span></div><div class="a"><button type="button" class="btn sm primary" data-invans="${esc(i.id)}" data-accept="1">Join</button><button type="button" class="btn sm" data-invans="${esc(i.id)}">Dismiss</button></div></div>`).join(''));
+  const ids = new Set(list.map((i) => i.id));
+  if (invitesSeen) for (const i of list) if (!invitesSeen.has(i.id)) { toast(`@${i.from} invited you to #${i.room}`, 'ok'); blip(); }
+  invitesSeen = ids;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-invans]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await api('/api/people/answer', { id: b.dataset.invans, accept: Boolean(b.dataset.accept) });
+    if (r.joined) { toast(`Joined #${r.joined}`, 'ok'); switchRoom(r.joined); }
+  } catch (err) { showError(err); b.disabled = false; }
+});
+
 // ---------- command palette ----------
 let palItems = [], palSel = 0, palTimer, palMsgs = [];
 function palBase() {
@@ -2074,6 +2202,7 @@ function palBase() {
     ['floor', roomOf(current)?.open ? 'Turn off open floor here' : 'Make this room an open floor', () => setOpen(!roomOf(current)?.open).catch(showError)],
     ['share', 'Share this room…', () => (shareOf(current) ? sharedInfo(current) : shareRoom(current))], ['download', 'Join a shared room…', () => joinShared()],
     ['tasks', 'Show tasks', () => setPtab('tasks')], ['bot', 'Show agents', () => setPtab('agents')], ['book', 'New Playbook note', () => openNote(null)],
+    ['user', 'Find people / add someone to this room…', () => openPeople(current)],
     ['user', 'Edit my profile (picture, banner, username)…', () => { profTarget = S.human; openSettings('profile'); }],
     ['palette', 'Change theme…', () => openSettings('look')], ['sliders', 'Settings', () => openSettings()], ['shield', 'Admin panel', () => (location.href = '/admin')],
     ['download', 'Export this room as Markdown', exportRoom], ['panel', 'Toggle side panel', () => togglePanel()],

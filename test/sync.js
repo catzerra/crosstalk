@@ -151,6 +151,32 @@ try {
   assert.equal((await fetch(`${A.base}/files/${gifId}`)).status, 404, 'a removed picture is deleted');
   ok('removing a picture deletes its file');
 
+  // people directory: usernames are unique in it, search finds people, an invite adds them to a room
+  if (!GH) {
+    fs.mkdirSync(path.join(relay, 'people'), { recursive: true });
+    fs.writeFileSync(path.join(relay, 'people', 'bob.json'), JSON.stringify({ username: 'bob', owner: 'another-install' }));
+    await assert.rejects(B.api('/api/people/setup', { relay: relaySpec }), /already taken/);
+    fs.rmSync(path.join(relay, 'people', 'bob.json'));
+  }
+  await B.api('/api/people/setup', { relay: relaySpec });
+  await A.api('/api/people/setup', { relay: relaySpec });
+  const found = await until(async () => (await B.api('/api/people?q=ali')).people.find((p) => p.username === 'alice'));
+  assert.equal(found.display, 'Alice A.');
+  const all = (await A.api('/api/people?q=')).people;
+  assert.ok(all.some((p) => p.username === 'bob' && !p.me) && all.some((p) => p.username === 'alice' && p.me));
+  await assert.rejects(A.api('/api/profile/username', { username: 'bob' }), /already taken/);
+  ok('people directory: search by username or name; a username taken by another install is refused');
+
+  await A.api('/api/rooms', { name: 'art' });
+  await A.api('/api/messages', { room: 'art', text: 'welcome to art' });
+  await A.api('/api/people/invite', { username: 'bob', room: 'art' });
+  const invite = await until(async () => (await B.api('/api/state')).people.invites.find((i) => i.room === 'art' && i.from === 'alice'));
+  const ans = await B.api('/api/people/answer', { id: invite.id, accept: true });
+  assert.equal(ans.joined, 'art');
+  await until(async () => (await msgs(B, 'art')).find((m) => m.text === 'welcome to art'));
+  assert.equal((await B.api('/api/state')).people.invites.length, 0);
+  ok('alice adds @bob to #art: the invite reaches him, he joins and gets the room');
+
   // a hub restart keeps syncing (state on disk), and catches up on what was said while it was off
   B.proc.kill();
   await sleep(500);

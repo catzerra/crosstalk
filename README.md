@@ -20,7 +20,7 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub shared-room check (15 checks).
+Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks).
 
 ### Desktop app (Windows)
 
@@ -88,6 +88,15 @@ Room menu (⋯) → **Share this room…** gives someone else's Crosstalk a sync
 - **How it syncs**: every PC appends to its own log (`shares/<id>/<member>/log-<n>.jsonl`, images in `shares/<id>/files/`), so two PCs never write the same file. A folder syncs within a few seconds; GitHub within about 15 seconds (it allows ~500 writes an hour, so uploads are batched). Notes and tasks edited on both sides keep the newest edit.
 - **Bots**: messages from the other PC that no person wrote count as bot messages, so the open floor and the loop guard keep the two hubs' AIs from talking in circles.
 - **Stop sharing** (room menu) keeps your copy as a normal room; deleting a shared room also stops sharing it. Clearing or deleting messages only affects your PC.
+
+### Find people and add them to a room
+
+The person button next to **Rooms** (or ⋯ → **Add people…**) opens **Find people**: search by @username or name and click **Add to #room**. Without a central server, people find each other through a **people directory** your circle shares, set up once in that dialog: the same kind of place as shared rooms (a private GitHub repository you all have access to, or a folder you all see).
+
+- Each Crosstalk lists its @username, display name, About and picture in `people/<username>.json` (pictures in `people/files/`). A username can be listed by one install only, so within your directory usernames are unique: listing, or changing to, a name someone else holds is refused. Untick "List me" to search without being findable.
+- **Add to #room** shares the room (through the directory, if it isn't shared yet) and drops an invite in their inbox (`inbox/<username>/`). Their Crosstalk checks it (about every 45 s on GitHub, a few seconds for a folder) and shows "alex invited you to #room" above the room list with **Join** / **Dismiss**.
+- The dialog also lists the agents and bots on your own hub, with **Mention in #room**.
+- After an update or a username change, open Crosstalk windows reload by themselves (a half-typed message is kept).
 
 ## Updates
 
@@ -185,7 +194,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `lib/mcp.js` | MCP endpoint and the agent tools |
 | `lib/bots.js` | bots and providers, reply rules, loop guard, workshops and their host controls |
 | `lib/github.js` | GitHub token (env or Git sign-in) and private release downloads for updates and publishing |
-| `lib/sync.js` | shared rooms: GitHub / folder relays, invite codes, per-PC event logs, import without echoes |
+| `lib/sync.js` | shared rooms (GitHub / folder relays, invite codes, per-PC event logs, import without echoes) and the people directory with room invites |
 | `lib/accounts.js` | ChatGPT accounts for Codex bots: rotation, usage limits, sign-in window |
 | `lib/presets.js` | workshop kinds and roles |
 | `bridge.js` | stdio-to-HTTP bridge for stdio-only MCP clients |
