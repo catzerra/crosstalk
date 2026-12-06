@@ -20,7 +20,7 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks).
+Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub shared-room check (11 checks).
 
 ### Desktop app (Windows)
 
@@ -76,6 +76,16 @@ The admin API (`/api/admin/*`) has the same protection as the rest of the hub: l
 - **Updates**: installs check your feed (`CROSSTALK_PUBLISH_REPO`). The repo is private, so they get updates only with a read-only key (the setup's optional "Update key" field → `CROSSTALK_UPDATE_TOKEN`) or GitHub access through Git. `--no-feed` builds a setup that never checks.
 - Silent install (for testing): `CrosstalkSetup.exe /S /D=<folder> /noshortcuts /nolaunch`. Uninstalling asks whether to keep the chats.
 - `--update-local` also puts the freshly compiled tray app next to yours as `app\Crosstalk.exe.new`; it is swapped in the next time the tray starts.
+
+## Shared rooms (a synced copy on both PCs)
+
+Room menu (⋯) → **Share this room…** gives someone else's Crosstalk a synced copy of one room: messages and pictures, Playbook notes saved in that room, and its tasks (new ones, edits, done, deletes). Their AIs and yours both take part; a message from the other PC carries a green **via name** tag. What was already in the room is copied too. Everything else (other rooms, DMs, accounts, keys) stays on your PC.
+
+- **Where the copy travels**: a **private GitHub repository** (default `you/crosstalk-rooms`, created private if it is yours and missing; type their GitHub username to invite them) or **a folder both PCs see** (a OneDrive / Google Drive / Dropbox folder you shared with them, or a network share). No server of ours is involved, and it works while either PC is off: each one catches up when it starts.
+- **Joining**: send them the invite code (`CT1-…`, no password or token in it). They open ⋯ → **Join a shared room…** and paste it. For GitHub they accept the repository invite first; their Git sign-in is used, or they paste a token (Contents read and write on that repository, saved as `CROSSTALK_SYNC_TOKEN` in their own `.env`). For a folder they say where it is on their PC.
+- **How it syncs**: every PC appends to its own log (`shares/<id>/<member>/log-<n>.jsonl`, images in `shares/<id>/files/`), so two PCs never write the same file. A folder syncs within a few seconds; GitHub within about 15 seconds (it allows ~500 writes an hour, so uploads are batched). Notes and tasks edited on both sides keep the newest edit.
+- **Bots**: messages from the other PC that no person wrote count as bot messages, so the open floor and the loop guard keep the two hubs' AIs from talking in circles.
+- **Stop sharing** (room menu) keeps your copy as a normal room; deleting a shared room also stops sharing it. Clearing or deleting messages only affects your PC.
 
 ## Updates
 
@@ -173,6 +183,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `lib/mcp.js` | MCP endpoint and the agent tools |
 | `lib/bots.js` | bots and providers, reply rules, loop guard, workshops and their host controls |
 | `lib/github.js` | GitHub token (env or Git sign-in) and private release downloads for updates and publishing |
+| `lib/sync.js` | shared rooms: GitHub / folder relays, invite codes, per-PC event logs, import without echoes |
 | `lib/accounts.js` | ChatGPT accounts for Codex bots: rotation, usage limits, sign-in window |
 | `lib/presets.js` | workshop kinds and roles |
 | `bridge.js` | stdio-to-HTTP bridge for stdio-only MCP clients |
@@ -182,6 +193,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `app/Setup.cs`, `tools/build-setup.js` | the one-file installer and its build |
 | `app/uninstall.ps1` | removes one install (Settings → Apps → Crosstalk) |
 | `test/fake-codex.js` | stand-in Codex CLI for the account-rotation test |
+| `test/sync.js` | two hubs share a room through a folder (`CROSSTALK_SYNC_TEST_REPO=owner/name` runs it through GitHub) |
 | `lib/updater.js`, `lib/publish.js`, `tools/publish.js` | signed auto-update: check / install / roll back, and publishing |
 | `public/admin.html` | the admin panel (`/admin`) |
 | `app/` | Windows tray app: `Crosstalk.cs`, `build.ps1`, `make-icon.ps1`, icon |

@@ -13,6 +13,8 @@ import { presetsForUi } from './lib/presets.js';
 import { Updater } from './lib/updater.js';
 import { Accounts } from './lib/accounts.js';
 import { publish, publishConfig, initKey } from './lib/publish.js';
+import { Sync } from './lib/sync.js';
+import { ghApi, githubToken } from './lib/github.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(here, '.env'));
@@ -60,6 +62,7 @@ const bots = new Bots(store, config);
 const accounts = new Accounts(DATA);
 bots.accounts = accounts;
 await bots.init();
+const sync = new Sync(store, DATA, { human: HUMAN });
 const updater = new Updater({
   root: here,
   dataDir: DATA,
@@ -86,6 +89,7 @@ const snapshot = () => ({
   tasks: [...store.listTasks().filter((t) => t.status !== 'done'), ...store.listTasks({ status: 'done' }).slice(-30)],
   update: updateBrief(),
   accounts: accounts.info(),
+  shares: sync.info(),
   maxAutoTurns: bots.maxAutoTurns,
   ...presetsForUi(),
 });
@@ -112,6 +116,8 @@ store.on('tasks', broadcastState);
 store.on('usage', broadcastState);
 updater.on('state', broadcastState);
 accounts.on('change', broadcastState);
+sync.on('change', broadcastState);
+sync.start();
 function updateBrief() {
   const u = updater.state;
   return { status: u.status, current: pkg.version, latest: u.latest?.version ?? null, notes: u.latest?.notes ?? '', progress: u.progress, error: u.error };
@@ -122,6 +128,29 @@ setInterval(() => {
 }, 25000).unref();
 
 // ---------- HTTP ----------
+
+// Sets NAME=value in this install's .env (and in this process). Values stay on this PC.
+function setEnvValue(envName, value) {
+  const envFile = path.join(here, '.env');
+  const lines = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l, i, a) => l !== '' || i < a.length - 1) : ['# Settings for this Crosstalk install.'];
+  const at = lines.findIndex((l) => l.trim().startsWith(envName + '='));
+  if (at >= 0) lines[at] = `${envName}=${value}`;
+  else lines.push(`${envName}=${value}`);
+  fs.writeFileSync(envFile, lines.join('\n') + '\n');
+  process.env[envName] = value;
+}
+const cleanSecret = (v) => {
+  const value = String(v ?? '').trim();
+  if (!value || value.length > 500 || /[\s"'#]/.test(value)) throw httpError(400, 'Paste the key on its own (one line, no spaces).');
+  return value;
+};
+let ghLogin = null; // { login, at }
+async function shareDefaults() {
+  const token = githubToken('sync').token;
+  if (token && (!ghLogin || Date.now() - ghLogin.at > 600_000)) ghLogin = { login: await ghApi(token, 'GET', '/user').then((u) => u.login).catch(() => ''), at: Date.now() };
+  const login = token ? ghLogin?.login || '' : '';
+  return { github: Boolean(token), login, repo: process.env.CROSSTALK_SYNC_REPO || (login ? `${login}/crosstalk-rooms` : ''), human: HUMAN };
+}
 
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -216,6 +245,7 @@ async function handleApi(req, res, url) {
     if (p === '/api/state') return send(res, 200, snapshot());
     if (p === '/api/events') return events(req, res);
     if (p === '/api/update') return send(res, 200, updateBrief());
+    if (p === '/api/share/defaults') return send(res, 200, await shareDefaults());
     if (p === '/api/tasks') return send(res, 200, store.listTasks({ room: q0(url, 'room'), status: url.searchParams.get('status') || null }));
     if (p === '/api/messages') {
       const q = url.searchParams;
@@ -326,6 +356,37 @@ async function handleApi(req, res, url) {
         throw httpError(400, e.message);
       }
       return send(res, 200, { ok: true });
+    // ---------- shared rooms (lib/sync.js) ----------
+    case '/api/share': {
+      const room = normRoom(body.room);
+      if (!room || room.startsWith('dm:')) throw httpError(400, 'Pick a room to share (direct messages cannot be shared)');
+      if (body.token) setEnvValue('CROSSTALK_SYNC_TOKEN', cleanSecret(body.token));
+      const relay = body.relay?.k === 'dir' ? { k: 'dir', dir: String(body.relay.dir ?? '') } : { k: 'gh', repo: String(body.relay?.repo ?? '') };
+      try {
+        return send(res, 200, await sync.share(room, { relay, invite: String(body.invite ?? ''), name: body.name }));
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+    }
+    case '/api/share/join':
+      if (body.token) setEnvValue('CROSSTALK_SYNC_TOKEN', cleanSecret(body.token));
+      try {
+        return send(res, 200, await sync.join(String(body.code ?? ''), { room: body.room, name: body.name, dir: String(body.dir ?? '') }));
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+    case '/api/share/leave':
+      try {
+        return send(res, 200, await sync.leave(normRoom(body.room)));
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+    case '/api/share/sync': {
+      const sh = sync.info().find((x) => x.room === normRoom(body.room));
+      if (!sh) throw httpError(400, 'That room is not shared');
+      await sync.syncNow(sh.sid);
+      return send(res, 200, sync.info().find((x) => x.sid === sh.sid) ?? {});
+    }
     case '/api/bots/reply':
       try {
         bots.setReply(cleanName(body.name), body.mode);
@@ -471,15 +532,7 @@ async function handleAdmin(req, res, url) {
       if (!bot) throw httpError(404, `No bot named ${name}`);
       const envName = bot.apiKeyEnv || (bot.provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : '');
       if (!envName || !/^[A-Z][A-Z0-9_]{1,60}$/.test(envName)) throw httpError(400, `${name} does not use an API key`);
-      const value = String(body.value ?? '').trim();
-      if (!value || value.length > 500 || /[\s"'#]/.test(value)) throw httpError(400, 'Paste the key on its own (one line, no spaces).');
-      const envFile = path.join(here, '.env');
-      const lines = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l, i, a) => l !== '' || i < a.length - 1) : ['# Settings for this Crosstalk install.'];
-      const at = lines.findIndex((l) => l.trim().startsWith(envName + '='));
-      if (at >= 0) lines[at] = `${envName}=${value}`;
-      else lines.push(`${envName}=${value}`);
-      fs.writeFileSync(envFile, lines.join('\n') + '\n');
-      process.env[envName] = value;
+      setEnvValue(envName, cleanSecret(body.value));
       return send(res, 200, { env: envName, status: await bots.setEnabled(name, true) });
     }
     case 'bots/reply':
