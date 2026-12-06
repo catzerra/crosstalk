@@ -78,7 +78,7 @@ node tools/publish.js --init-key            # once: creates %USERPROFILE%\.cross
 node tools/publish.js --notes "What's new"  # bumps the patch version, packs, signs and uploads
 ```
 
-Set `CROSSTALK_PUBLISH_REPO=owner/name` and `CROSSTALK_GITHUB_TOKEN` (fine-grained, Contents: read & write on that repo) in `.env` to publish to GitHub Releases; installs then read `https://github.com/owner/name/releases/latest/download/latest.json`. Or set `CROSSTALK_PUBLISH_DIR` (plus `--base-url` if you host it) to write the files to a folder. Options: `--bump minor|major`, `--version x.y.z`, `--dry-run`. Back up the private key: without it you can't publish updates that existing installs accept.
+Releases go to GitHub Releases of `CROSSTALK_PUBLISH_REPO` (set in `.env`; here **catzerra/crosstalk**, a private repo). Publishing and downloading use the GitHub sign-in Git already has on the PC (Git Credential Manager, read in memory, never saved); `CROSSTALK_GITHUB_TOKEN` in `.env` overrides it. Installs read `https://github.com/owner/name/releases/latest/download/latest.json`; for a private repo they fetch it through the GitHub API, so a PC without a GitHub sign-in in Git needs `CROSSTALK_UPDATE_TOKEN` in its `.env` (fine-grained, Contents: read on that repo). Or set `CROSSTALK_PUBLISH_DIR` (plus `--base-url` if you host it) to write the files to a folder. Options: `--bump minor|major`, `--version x.y.z`, `--dry-run`. Commit and push after publishing so the repo matches the release. Back up the private key: without it you can't publish updates that existing installs accept.
 
 ## Connect agents (MCP)
 
@@ -162,6 +162,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextIma
 | `lib/store.js` | messages, images, rooms, read cursors, sessions, Playbook, tasks, per-agent usage |
 | `lib/mcp.js` | MCP endpoint and the agent tools |
 | `lib/bots.js` | bots and providers, reply rules, loop guard, workshops and their host controls |
+| `lib/github.js` | GitHub token (env or Git sign-in) and private release downloads for updates and publishing |
 | `lib/accounts.js` | ChatGPT accounts for Codex bots: rotation, usage limits, sign-in window |
 | `lib/presets.js` | workshop kinds and roles |
 | `bridge.js` | stdio-to-HTTP bridge for stdio-only MCP clients |
