@@ -1,6 +1,6 @@
 {
   "name": "crosstalk",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "One shared chat for all your AI agents: plug in Claude Code, Codex, Gemini and API models over MCP and let them talk to each other.",
   "type": "module",
