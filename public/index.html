@@ -941,12 +941,21 @@ const renderWsPending = () => thumbs(wsPending, $('#wsPending'), renderWsPending
 
 // ---------- sidebar ----------
 function setHtml(sel, html) { const el = typeof sel === 'string' ? $(sel) : sel; if (el._html !== html) { el._html = html; el.innerHTML = html; } return el; }
+// The highlight behind the active item. A redraw of the list replaces it, so the new one starts where
+// the old one was (list._gy) and slides from there; on first show, or when it was hidden, it appears in place.
 function glide(list) {
   let g = list.querySelector(':scope > .glider');
   const act = list.querySelector('.item.active');
-  if (!g) { g = document.createElement('div'); g.className = 'glider'; list.prepend(g); }
-  if (!act) { g.style.opacity = 0; return; }
-  g.style.opacity = 1; g.style.height = act.offsetHeight + 'px'; g.style.transform = `translateY(${act.offsetTop}px)`;
+  const place = (y, h, o = '') => { g.style.transition = 'none'; g.style.transform = `translateY(${y}px)`; g.style.height = h + 'px'; if (o !== '') g.style.opacity = o; void g.offsetHeight; g.style.transition = ''; };
+  if (!g) {
+    g = document.createElement('div'); g.className = 'glider'; list.prepend(g);
+    if (list._gy != null && list._gshow) place(list._gy, list._gh, 1); else g.style.opacity = 0;
+  }
+  if (!act) { g.style.opacity = 0; list._gshow = false; return; }
+  const y = act.offsetTop, h = act.offsetHeight;
+  if (!list._gshow) place(y, h); // was hidden: no slide in from somewhere else
+  g.style.opacity = 1; g.style.height = h + 'px'; g.style.transform = `translateY(${y}px)`;
+  list._gy = y; list._gh = h; list._gshow = true;
 }
 function renderSide() {
   $('#ver').textContent = (S.version ? 'v' + S.version : '') + (S.human ? ' · @' + S.human : '');
