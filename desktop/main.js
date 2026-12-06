@@ -13,11 +13,15 @@
 //
 // PC tools (tray → PC tools, off by default): your own Claude Code agents on the server can use the
 // connectors on this PC (Blender, Roblox Studio, Astralis, ...) while the app is open. See pctools.js.
-const { app, BrowserWindow, Tray, Menu, shell, nativeTheme, session, dialog, nativeImage, ipcMain } = require('electron');
+//
+// Auto-update (installed app only): checks the server's feed (<server>/download/desktop/latest.yml) and updates
+// itself in the background. See updater.js.
+const { app, BrowserWindow, Tray, Menu, shell, nativeTheme, session, dialog, nativeImage, ipcMain, Notification } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { PcTools } = require('./pctools.js');
+const { createUpdater } = require('./updater.js');
 
 const APP_ID = 'tech.kiet.crosstalk.desktop';
 const DEFAULT_SERVER = 'https://crosstalk.kiet.tech';
@@ -277,6 +281,14 @@ if (!app.requestSingleInstanceLock()) {
       { label: 'Share PC tools with my agents', type: 'checkbox', checked: pcOn, click: (mi) => pcTools?.setShare(mi.checked) },
       { label: 'PC tools…', click: openPcTools },
     );
+    if (updater && updater.st.state !== 'dev') {
+      const ready = updater.st.state === 'ready';
+      items.push(
+        { type: 'separator' },
+        ready ? { label: updater.label(), click: () => updater.install() } : { label: updater.label(), enabled: false },
+        { label: 'Check for updates', enabled: !ready && updater.st.state !== 'downloading', click: () => updater.check() },
+      );
+    }
     items.push(
       { type: 'separator' },
       {
@@ -304,6 +316,14 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   let pcStopped = false;
+  let updater = null;
+  let lastNote = null; // keeps the update notification alive until clicked
+  function notify(title, body, onClick) {
+    if (!Notification.isSupported()) return;
+    lastNote = new Notification({ title, body, icon });
+    if (onClick) lastNote.on('click', onClick);
+    lastNote.show();
+  }
   app.on('before-quit', (e) => {
     quitting = true;
     const w = mainWindow();
@@ -347,6 +367,23 @@ if (!app.requestSingleInstanceLock()) {
     });
     if (pcTools.settings.share) pcTools.start();
 
+    updater = createUpdater({
+      app,
+      server: SERVER,
+      onChange: () => tray?.setContextMenu(buildMenu()),
+      notify,
+      // Before installing: tell the server this PC is going away, like on quit.
+      beforeInstall: async () => {
+        pcStopped = true;
+        quitting = true;
+        const w = mainWindow();
+        if (w) saveBounds(w);
+        if (pcTools && pcTools.state !== 'off') await pcTools.stop();
+      },
+      busy: () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isFocused()),
+      visible: () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized()),
+    });
+
     tray = new Tray(icon);
     tray.setToolTip(`Crosstalk · ${SERVER_HOST}`);
     tray.on('click', showMain);
@@ -356,7 +393,7 @@ if (!app.requestSingleInstanceLock()) {
     startLocalHub();
     const u = parseUrlArg(process.argv);
     if (u) openWindow(u);
-    else if (!process.argv.includes('--hidden')) showMain();
+    else if (!process.argv.includes('--hidden') && !updater.startHidden) showMain();
   });
 
   process.on('uncaughtException', (err) => {

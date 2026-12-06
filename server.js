@@ -1432,6 +1432,8 @@ function serveImage(res, id) {
 // (one file at a time, token required). Both are served with byte ranges so video loops seek cleanly.
 const BG_DIR = path.join(DATA, 'backgrounds');
 const WIN_SETUP = path.join(DATA, 'downloads', 'CrosstalkSetup.exe');
+// Crosstalk Desktop's auto-update feed (electron-updater, generic): latest.yml names the installer above.
+const DESKTOP_FEED = path.join(DATA, 'downloads', 'latest.yml');
 const BG_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 const MEDIA_MIME = { mp4: 'video/mp4', webm: 'video/webm', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const BG_MAX = 200 * 1024 * 1024;
@@ -1558,6 +1560,16 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': st.size, 'content-disposition': 'attachment; filename="CrosstalkSetup.exe"', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
       if (req.method === 'HEAD') return res.end();
       return fs.createReadStream(WIN_SETUP).pipe(res);
+    }
+    // Auto-update feed for Crosstalk Desktop: only these two files, public like the download.
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/download/desktop/')) {
+      const name = url.pathname.slice('/download/desktop/'.length);
+      const file = name === 'latest.yml' ? DESKTOP_FEED : name === 'CrosstalkSetup.exe' && fs.existsSync(DESKTOP_FEED) ? WIN_SETUP : null;
+      const st = file && fs.statSync(file, { throwIfNoEntry: false });
+      if (!st) return send(res, 404, { error: 'No desktop update on this hub' });
+      res.writeHead(200, { 'content-type': name.endsWith('.yml') ? 'text/yaml; charset=utf-8' : 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(file).pipe(res);
     }
     const bg = /^\/bg\/(custom\/)?([\w-][\w.-]*)$/.exec(url.pathname);
     if ((req.method === 'GET' || req.method === 'HEAD') && bg) {

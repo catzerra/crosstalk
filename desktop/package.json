@@ -1,7 +1,7 @@
 {
   "name": "crosstalk-app",
   "productName": "Crosstalk Desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Crosstalk desktop app: your Crosstalk server in its own window",
   "author": "Crosstalk",
   "private": true,
@@ -28,6 +28,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "updater.js",
       "pctools.js",
       "pctools-preload.js",
       "pctools.html",
@@ -53,10 +54,19 @@
       "deleteAppDataOnUninstall": false,
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico"
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://crosstalk.kiet.tech/download/desktop"
+      }
+    ]
   },
   "allowScripts": {
     "electron@39.8.10": true,
     "electron-winstaller": false
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

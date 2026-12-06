@@ -11,6 +11,7 @@
 # except data/downloads/CrosstalkSetup.exe: the website's "Download for Windows" is the
 # Crosstalk Desktop installer (dist/desktop/CrosstalkSetup.exe, cd desktop && npm run dist),
 # or else the small Edge-based one (dist/CrosstalkCloudSetup.exe). Uploaded only when it changed.
+# With Crosstalk Desktop it also sends dist/desktop/latest.yml, the feed installed apps auto-update from.
 #
 # Env: CROSSTALK_VPS (ssh host, default descent-vps).
 set -euo pipefail
@@ -72,5 +73,22 @@ elif [[ -f "$SETUP" ]]; then
     cat > "$D/.setup.part"; chown crosstalk:crosstalk "$D/.setup.part"; mv "$D/.setup.part" "$D/CrosstalkSetup.exe"' < "$SETUP"
 else
   echo "No Windows installer in dist/, so the download stays as it was (build: cd desktop && npm run dist)."
+fi
+# Crosstalk Desktop's auto-update feed (/download/desktop/latest.yml), sent after the installer it names,
+# and only if its sha512 really is that installer's (installed apps check it before updating).
+FEED="dist/desktop/latest.yml"
+if [[ "${SETUP:-}" == "dist/desktop/CrosstalkSetup.exe" && -f "$FEED" ]]; then
+  if node -e '
+    const fs = require("fs"), c = require("crypto");
+    const yml = fs.readFileSync(process.argv[1], "utf8");
+    const want = /^sha512:\s*(\S+)/m.exec(yml)?.[1];
+    const got = c.createHash("sha512").update(fs.readFileSync(process.argv[2])).digest("base64");
+    process.exit(want === got && /^path:\s*CrosstalkSetup\.exe\s*$/m.test(yml) ? 0 : 1);' "$FEED" "$SETUP"; then
+    echo "Uploading the desktop update feed ($(grep -m1 '^version:' "$FEED")) ..."
+    ssh -o BatchMode=yes "$HOST" 'set -e; D=/opt/crosstalk/data/downloads; install -d -m 700 -o crosstalk -g crosstalk "$D";
+      cat > "$D/.feed.part"; chown crosstalk:crosstalk "$D/.feed.part"; mv "$D/.feed.part" "$D/latest.yml"' < "$FEED"
+  else
+    echo "WARNING: $FEED does not match $SETUP (rebuild with: cd desktop && npm run dist); update feed not sent."
+  fi
 fi
 echo "Done. https://crosstalk.kiet.tech"
