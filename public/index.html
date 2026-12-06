@@ -176,6 +176,17 @@
   .item .floor { color: var(--accent); display: grid; } .item .floor svg { width: 15px; height: 15px; }
   .item .shared { color: var(--ok, #5fd39a); display: grid; } .item .shared svg { width: 14px; height: 14px; }
   .item .shared.err { color: var(--warn); }
+  .chan { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; height: 30px; margin-top: 8px; padding: 0 4px 0 6px; border-radius: 8px; color: var(--dim);
+    font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; user-select: none; transition: color .16s, background-color .16s; }
+  .chan:hover { color: var(--text); background: var(--hover); }
+  .chan .caret { display: grid; } .chan .caret svg { width: 14px; height: 14px; transition: transform .22s var(--ease); }
+  .chan.closed .caret svg { transform: rotate(-90deg); }
+  .chan .cl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chan .icon-btn { width: 22px; height: 22px; border-radius: 6px; opacity: 0; transition: opacity .16s; } .chan .icon-btn svg { width: 14px; height: 14px; }
+  .chan:hover .icon-btn, .chan .icon-btn:focus-visible { opacity: 1; }
+  .item.sub { padding-left: 24px; }
+  .item.sub::before { content: ''; position: absolute; left: 14px; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
+  .item.muted.sub { padding-left: 26px; }
   .tag.via { text-transform: none; letter-spacing: 0; color: var(--ok, #5fd39a); border-color: color-mix(in srgb, var(--ok, #5fd39a) 45%, transparent); }
   #askFields select { width: 100%; }
   .share-code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
@@ -595,7 +606,7 @@
   <nav id="side">
     <div id="sideScroll">
       <div id="invites"></div>
-      <div class="sechead">Rooms <span class="grow"></span><button class="icon-btn" id="findPeople" title="Find people and add them to a room" data-i="user"></button><button class="icon-btn" id="newRoom" title="New room" data-i="plus"></button></div>
+      <div class="sechead">Rooms <span class="grow"></span><button class="icon-btn" id="findPeople" title="Find people and add them to a room" data-i="user"></button><button class="icon-btn" id="newChannel" title="New channel (a group of rooms)" data-i="folder"></button><button class="icon-btn" id="newRoom" title="New room" data-i="plus"></button></div>
       <div id="rooms" class="list"></div>
       <div class="sechead">Direct messages</div>
       <div id="dms" class="list"></div>
@@ -774,6 +785,7 @@ const IC = {
   spark: '<path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1" stroke-width="2.6"/>', knot: '<path d="M12 3.5 19.5 8v8L12 20.5 4.5 16V8z"/><path d="M12 3.5V12m7.5-4L12 12m0 0-7.5-4M12 12v8.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>', pause: '<path d="M9 5.5v13M15 5.5v13"/>', play: '<path d="M8 5.5v13l10.5-6.5z"/>',
   skip: '<path d="M5 6v12l8-6zM14 6v12l6-6z"/>', flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
   plug: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
   share: '<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="m8.3 10.7 7.4-4.4M8.3 13.3l7.4 4.4"/>',
   star4: '<path d="M12 2c.8 5.5 4.5 9.2 10 10-5.5.8-9.2 4.5-10 10-.8-5.5-4.5-9.2-10-10 5.5-.8 9.2-4.5 10-10z" fill="currentColor" stroke="none"/>',
@@ -991,7 +1003,7 @@ function renderSide() {
     const ic = r.dm ? avatar(dmParties(r.name).find((x) => x !== S.human) || r.name, true).replace('class="av', 'style="width:22px;height:22px;border-radius:6px;font-size:11px" class="av') : `<span class="ic">${icon('hash')}</span>`;
     return `<div class="item ${r.name === current ? 'active' : ''}" data-room="${esc(r.name)}" title="${esc(r.topic || '')}">${ic}<span class="lbl">${esc(roomLabel(r.name, false))}</span>${shared}${floor}${live}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
   };
-  glide(setHtml('#rooms', rooms.map(item).join('')));
+  glide(setHtml('#rooms', roomsHtml(rooms, item)));
   renderInvites();
   glide(setHtml('#dms', dms.map(item).join('') || '<div class="item muted">Click DM on an agent to start one</div>'));
   const online = S.agents.filter((a) => a.name !== S.human && a.online).length;
@@ -1607,11 +1619,66 @@ function ask({ title, text = '', fields = [], ok = 'OK', danger = false }) {
 $('#askDlg').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && e.target.matches('input[data-f]')) { e.preventDefault(); $('#askDlg').close('ok'); }
 });
-$('#newRoom').onclick = async () => {
-  const v = await ask({ title: 'New room', fields: [{ label: 'Name (letters, digits, - _ .)', placeholder: 'animation' }, { label: 'Topic', placeholder: 'Veil combat polish' }], ok: 'Create room' });
+// ---------- channels: named groups of rooms (subrooms) in the sidebar ----------
+const chanFold = () => { try { return new Set(JSON.parse(localStorage.ctChanFold || '[]')); } catch { return new Set(); } };
+function setChanFold(id, closed) { const f = chanFold(); if (closed) f.add(id); else f.delete(id); localStorage.ctChanFold = JSON.stringify([...f]); renderSide(); }
+const chanName = (id) => (S.channels || []).find((c) => c.id === id)?.name || '';
+const chanOptions = () => [['', 'No channel (top of the list)'], ...(S.channels || []).map((c) => [c.id, c.name])];
+function roomsHtml(rooms, item) {
+  const chans = S.channels || [];
+  const ids = new Set(chans.map((c) => c.id));
+  const fold = chanFold();
+  let html = rooms.filter((r) => !r.channel || !ids.has(r.channel)).map(item).join('');
+  for (const c of chans) {
+    const sub = rooms.filter((r) => r.channel === c.id);
+    const closed = fold.has(c.id);
+    const un = sub.reduce((n, r) => n + (unread.get(r.name) || 0), 0);
+    html += `<div class="chan ${closed ? 'closed' : ''}" data-chan="${esc(c.id)}" title="${closed ? 'Show' : 'Hide'} the rooms of ${esc(c.name)}"><span class="caret">${icon('chev')}</span><span class="cl">${esc(c.name)}</span>${closed && un ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : ''}<button type="button" class="icon-btn" data-chanadd="${esc(c.id)}" title="New room in ${esc(c.name)}">${icon('plus')}</button><button type="button" class="icon-btn" data-chanmenu="${esc(c.id)}" title="Channel options">${icon('more')}</button></div>`;
+    html += sub.filter((r) => !closed || r.name === current).map((r) => item(r).replace('class="item ', 'class="item sub ')).join('')
+      || (closed ? '' : '<div class="item muted sub">No rooms yet: + adds one</div>');
+  }
+  return html;
+}
+async function newChannel() {
+  const v = await ask({ title: 'New channel', text: 'A channel groups rooms under one heading in the sidebar, for example one per game.', fields: [{ label: 'Name', placeholder: 'The Descent' }], ok: 'Create channel' });
   if (!v || !v[0].trim()) return;
-  try { const r = await api('/api/rooms', { name: v[0], topic: v[1] }); switchRoom(r.name); } catch (err) { showError(err); }
-};
+  try { await api('/api/channels', { action: 'create', name: v[0] }); toast(`Channel ${v[0].trim()} created. Use its + to add rooms, or move rooms in from their menu.`, 'ok'); } catch (err) { showError(err); }
+}
+async function moveRoomToChannel(room) {
+  if (!(S.channels || []).length) return newChannel();
+  const v = await ask({ title: `Move #${room}`, fields: [{ label: 'Channel', type: 'select', options: chanOptions(), value: roomOf(room)?.channel || '' }], ok: 'Move' });
+  if (!v) return;
+  try { await api('/api/channels', { action: 'room', room, id: v[0] }); } catch (err) { showError(err); }
+}
+$('#rooms').addEventListener('click', async (e) => {
+  const add = e.target.closest('[data-chanadd]');
+  if (add) { e.stopPropagation(); return newRoom(add.dataset.chanadd); }
+  const m = e.target.closest('[data-chanmenu]');
+  if (m) {
+    e.stopPropagation();
+    const id = m.dataset.chanmenu, name = chanName(id);
+    return menu(m, [
+      { icon: 'plus', label: 'New room here', run: () => newRoom(id) },
+      { icon: 'edit', label: 'Rename channel', run: async () => { const v = await ask({ title: `Rename ${name}`, fields: [{ label: 'Name', value: name }], ok: 'Save' }); if (v && v[0].trim()) api('/api/channels', { action: 'rename', id, name: v[0] }).catch(showError); } },
+      { icon: 'up', label: 'Move up', run: () => api('/api/channels', { action: 'move', id, dir: -1 }).catch(showError) },
+      { icon: 'down', label: 'Move down', run: () => api('/api/channels', { action: 'move', id, dir: 1 }).catch(showError) },
+      '-',
+      { icon: 'trash', label: 'Delete channel (keeps its rooms)', danger: true, run: async () => { if (await ask({ title: `Delete ${name}?`, text: 'Its rooms and messages stay; they move to the top of the list.', ok: 'Delete channel', danger: true })) api('/api/channels', { action: 'delete', id }).catch(showError); } },
+    ]);
+  }
+  const ch = e.target.closest('.chan');
+  if (ch) setChanFold(ch.dataset.chan, !ch.classList.contains('closed'));
+}, true);
+async function newRoom(channel) {
+  const fields = [{ label: 'Name (letters, digits, - _ .)', placeholder: 'animation' }, { label: 'Topic', placeholder: 'Veil combat polish' }];
+  const chans = S.channels || [];
+  if (chans.length) fields.push({ label: 'Channel', type: 'select', options: chanOptions(), value: channel ?? (dmParties(current) ? '' : roomOf(current)?.channel || '') });
+  const v = await ask({ title: channel ? `New room in ${chanName(channel)}` : 'New room', fields, ok: 'Create room' });
+  if (!v || !v[0].trim()) return;
+  try { const r = await api('/api/rooms', { name: v[0], topic: v[1], ...(chans.length ? { channel: v[2] } : {}) }); switchRoom(r.name); } catch (err) { showError(err); }
+}
+$('#newRoom').onclick = () => newRoom();
+$('#newChannel').onclick = () => newChannel();
 $('#roomTopic').onclick = async () => {
   if (dmParties(current)) return;
   const v = await ask({ title: `Topic for #${current}`, fields: [{ label: 'Topic', value: roomOf(current)?.topic || '' }], ok: 'Save' });
@@ -1638,7 +1705,7 @@ $('#roomMenuBtn').onclick = (e) => menu(e.currentTarget, [
   ...(dmParties(current) ? [] : shareOf(current)
     ? [{ icon: 'share', label: 'Shared room: invite & status', run: () => sharedInfo(current) }, { icon: 'refresh', label: 'Sync now', run: () => api('/api/share/sync', { room: current }).then((x) => toast(x.error ? 'Sync problem: ' + x.error : 'Synced', x.error ? '' : 'ok')).catch(showError) }, { icon: 'x', label: 'Stop sharing this room…', danger: true, run: () => stopSharing(current) }]
     : [{ icon: 'share', label: 'Share this room…', run: () => shareRoom(current) }]),
-  ...(dmParties(current) ? [] : [{ icon: 'user', label: 'Add people…', run: () => openPeople(current) }]),
+  ...(dmParties(current) ? [] : [{ icon: 'user', label: 'Add people…', run: () => openPeople(current) }, { icon: 'folder', label: (S.channels || []).length ? 'Move to channel…' : 'New channel…', run: () => moveRoomToChannel(current) }]),
   { icon: 'download', label: 'Join a shared room…', run: () => joinShared() },
   '-',
   { icon: 'download', label: 'Export as Markdown', run: exportRoom },
@@ -2371,7 +2438,7 @@ function palBase() {
   for (const n of S.notes) items.push({ g: 'Playbook', icon: 'book', label: n.title, sub: n.tags.join(', '), run: () => openNote(n) });
   for (const t of S.tasks.filter((x) => x.status !== 'done')) items.push({ g: 'Tasks', icon: 'tasks', label: `${t.id} ${t.title}`, sub: `${t.status}${t.assignee ? ' · @' + t.assignee : ''} · #${t.room}`, run: () => { if (t.room !== current) switchRoom(t.room); setPtab('tasks'); } });
   const acts = [
-    ['plus', 'New room', () => $('#newRoom').click()], ['clapper', 'New workshop', () => openWorkshop()], ['sparkles', 'Plan & divide a goal', () => openPlan()],
+    ['plus', 'New room', () => $('#newRoom').click()], ['folder', 'New channel', () => newChannel()], ['clapper', 'New workshop', () => openWorkshop()], ['sparkles', 'Plan & divide a goal', () => openPlan()],
     ['floor', roomOf(current)?.open ? 'Turn off open floor here' : 'Make this room an open floor', () => setOpen(!roomOf(current)?.open).catch(showError)],
     ['share', 'Share this room…', () => (shareOf(current) ? sharedInfo(current) : shareRoom(current))], ['download', 'Join a shared room…', () => joinShared()],
     ['tasks', 'Show tasks', () => setPtab('tasks')], ['bot', 'Show agents', () => setPtab('agents')], ['book', 'New Playbook note', () => openNote(null)],

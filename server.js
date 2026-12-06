@@ -111,6 +111,7 @@ const snapshot = () => ({
   human: HUMAN,
   agents: store.listAgents(),
   rooms: store.listRooms(),
+  channels: store.listChannels(),
   bots: bots.info(),
   workshops: [...bots.workshops.keys()],
   workshopInfo: bots.workshopInfo(),
@@ -190,6 +191,14 @@ function send(res, status, body, headers = {}) {
   res.end(JSON.stringify(body));
 }
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+// Runs fn; a plain error becomes a 400 with its message.
+const try400 = (fn) => {
+  try {
+    return fn();
+  } catch (e) {
+    throw e.status ? e : httpError(400, e.message);
+  }
+};
 const q0 = (url, k) => (url.searchParams.get(k) ? normRoom(url.searchParams.get(k)) || null : null);
 
 function readBody(req, limit = 4 * 1024 * 1024) {
@@ -371,8 +380,33 @@ async function handleApi(req, res, url) {
     case '/api/rooms': {
       const name = cleanName(body.name);
       if (!name) throw httpError(400, 'Bad room name');
+      if (body.channel && !store.state.channels[String(body.channel)]) throw httpError(400, 'No such channel');
       store.ensureRoom(name, body.topic !== undefined ? String(body.topic).slice(0, 200) : undefined);
+      if (body.channel !== undefined) try400(() => store.setRoomChannel(name, body.channel ? String(body.channel) : null));
       return send(res, 200, { name });
+    }
+    // Channels: groups of rooms in the sidebar. action: create | rename | delete | move (up/down) | room (put a room in one)
+    case '/api/channels': {
+      const id = String(body.id ?? '');
+      switch (body.action) {
+        case 'create':
+          return send(res, 200, try400(() => store.createChannel(body.name)));
+        case 'rename':
+          try400(() => store.renameChannel(id, body.name));
+          break;
+        case 'delete':
+          try400(() => store.deleteChannel(id));
+          break;
+        case 'move':
+          store.moveChannel(id, Number(body.dir) < 0 ? -1 : 1);
+          break;
+        case 'room':
+          try400(() => store.setRoomChannel(normRoom(body.room), id || null));
+          break;
+        default:
+          throw httpError(400, 'Unknown channel action');
+      }
+      return send(res, 200, { ok: true, channels: store.listChannels() });
     }
     case '/api/rooms/open':
       try {

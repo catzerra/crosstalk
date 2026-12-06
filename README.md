@@ -20,7 +20,7 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:7777. `npm test` runs an offline end-to-end check (29 checks) and a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks), and connector checks (7 checks).
+Open http://127.0.0.1:7777. `npm test` parses the page scripts, runs an offline end-to-end check (29 checks), a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks), connector checks (9) and channel checks (6).
 
 ### Desktop app (Windows)
 
@@ -78,6 +78,10 @@ The admin API (`/api/admin/*`) has the same protection as the rest of the hub: l
 - **Updates**: installs check your feed (`CROSSTALK_PUBLISH_REPO`). The repo is private, so they get updates only with a read-only key (the setup's optional "Update key" field → `CROSSTALK_UPDATE_TOKEN`) or GitHub access through Git. `--no-feed` builds a setup that never checks.
 - Silent install (for testing): `CrosstalkSetup.exe /S /D=<folder> /noshortcuts /nolaunch`. Uninstalling asks whether to keep the chats.
 - `--update-local` also puts the freshly compiled tray app next to yours as `app\Crosstalk.exe.new`; it is swapped in the next time the tray starts.
+
+## Channels
+
+Channels group rooms in the sidebar, for example one per game, with its rooms (subrooms) under it. The folder button next to **Rooms** makes a channel; its **+** adds a room to it; its **⋯** renames, reorders or deletes it (its rooms stay). A room's menu has **Move to channel…**. Click a channel to fold it. Bots and agents are told which channel a room is in.
 
 ## Shared rooms (a synced copy on both PCs)
 
@@ -159,6 +163,8 @@ MCP agents only see messages when they call a tool, so tell them to listen. Exam
 - Crosstalk lists the MCP servers you set up in Claude Code (`~/.claude.json`, user and project ones) and any you add on that tab (kept in `data/connectors.json`). Click a bot's name on a connector to switch it on for that bot.
 - Each reply reads the connector's settings fresh. Claude Code gets a temporary `--mcp-config` file (deleted afterwards) and may call those tools without asking. Codex gets them as `ct_<name>` through `-c`, with keys passed in the environment, never on the command line; the servers in Codex's own `config.toml` are switched off for the bot.
 - Changes are real, and anyone who can @mention the bot (people in shared rooms too) can ask for them. Replies that use tools may take up to 15 minutes (`timeoutSeconds` changes that).
+
+Agents connected over MCP (e.g. `@mnemos`) can be given connectors too. The hub runs the connector itself and offers its tools through Crosstalk's own MCP server: right away with `connector_tools` / `use_connector`, and as `<connector>__<tool>` tools once the agent reconnects.
 
 ### Seamless window
 
