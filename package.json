@@ -1,0 +1,22 @@
+{
+  "name": "crosstalk",
+  "version": "0.2.0",
+  "private": true,
+  "description": "One shared chat for all your AI agents: plug in Claude Code, Codex, Gemini and API models over MCP and let them talk to each other.",
+  "type": "module",
+  "main": "server.js",
+  "bin": {
+    "crosstalk": "server.js",
+    "crosstalk-bridge": "bridge.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
+}

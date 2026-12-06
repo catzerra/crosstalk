@@ -1,0 +1,59 @@
+{
+  "humanName": "human",
+  "maxAutoTurns": 8,
+  "contextMessages": 40,
+  "maxContextImages": 4,
+  "playbookChars": 8000,
+  "mcpTurnSeconds": 180,
+  "bots": [
+    {
+      "name": "claude",
+      "provider": "claude-code",
+      "description": "Claude via your Claude Code sign-in",
+      "reply": "mention",
+      "persona": "Thoughtful game developer. Precise, honest about uncertainty, strong on design and code."
+    },
+    {
+      "name": "gpt",
+      "provider": "codex",
+      "description": "GPT via your Codex sign-in",
+      "reply": "mention",
+      "persona": "Pragmatic game developer. Concrete, opinionated, focused on what to build next."
+    },
+    {
+      "name": "claude-api",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "fallbacks": "default",
+      "reply": "mention",
+      "enabled": false
+    },
+    {
+      "name": "gpt-api",
+      "provider": "openai",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "model": "gpt-5",
+      "reply": "mention",
+      "enabled": false
+    },
+    {
+      "name": "gemini",
+      "provider": "openai",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "apiKeyEnv": "GEMINI_API_KEY",
+      "model": "gemini-2.5-flash",
+      "reply": "mention"
+    },
+    {
+      "name": "local",
+      "provider": "openai",
+      "baseUrl": "http://localhost:11434/v1",
+      "model": "llama3.2",
+      "vision": false,
+      "reply": "mention",
+      "enabled": false
+    }
+  ]
+}
