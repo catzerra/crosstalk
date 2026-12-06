@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { Connectors } from '../lib/connectors.js';
+import { Gateway } from '../lib/gateway.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-conn-'));
 const SECRET = 'Bearer test-secret-value-1234567890';
@@ -75,6 +76,28 @@ check('custom connectors can be added and removed', () => {
   assert.throws(() => c.addCustom({ name: 'crosstalk', command: 'x' }));
   assert.throws(() => c.addCustom({ name: 'bad name!', command: 'x' }));
 });
+
+// The gateway runs a connector for an MCP agent: a tiny fake stdio MCP server.
+const fake = path.join(dir, 'fake-mcp.mjs');
+fs.writeFileSync(
+  fake,
+  `import readline from 'node:readline';
+const out = (o) => process.stdout.write(JSON.stringify(o) + String.fromCharCode(10));
+readline.createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l);
+  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake' } } });
+  else if (m.method === 'tools/list') out({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'echo', description: 'Echo', inputSchema: { type: 'object', properties: { t: { type: 'string' } } } }] } });
+  else if (m.method === 'tools/call') out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'echo:' + m.params.arguments.t + ':' + process.env.FAKE_KEY }] } });
+});`,
+);
+c.addCustom({ name: 'fake', command: `"${process.execPath}" "${fake}"`, env: 'FAKE_KEY=k1' });
+c.setBot('mnemos', ['fake']);
+const gw = new Gateway(c, 'test');
+const tools = await gw.tools('fake');
+check('gateway lists the tools of a connector', () => assert.deepEqual(tools.map((t) => t.name), ['echo']));
+const res = await gw.call('fake', 'echo', { t: 'hi' });
+check('gateway calls a tool with the connector env', () => assert.equal(res.content[0].text, 'echo:hi:k1'));
+gw.close();
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`connectors: all ${n} checks passed`);

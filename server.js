@@ -13,6 +13,7 @@ import { presetsForUi } from './lib/presets.js';
 import { Updater } from './lib/updater.js';
 import { Accounts } from './lib/accounts.js';
 import { Connectors } from './lib/connectors.js';
+import { Gateway } from './lib/gateway.js';
 import { publish, publishConfig, initKey } from './lib/publish.js';
 import { Sync } from './lib/sync.js';
 import { ghApi, githubToken } from './lib/github.js';
@@ -66,12 +67,25 @@ const accounts = new Accounts(DATA);
 bots.accounts = accounts;
 const connectors = new Connectors(DATA);
 bots.connectors = connectors;
-// What Settings → Connectors shows: every connector found, and which CLI bot has which.
+// Who can be given connectors: the Claude Code / Codex bots, and agents connected over MCP (the hub runs
+// the connector for those and offers its tools through Crosstalk's own MCP server).
+const canUseConnectors = (name) => {
+  const b = bots.bots.get(name);
+  if (b) return b.provider === 'claude-code' || b.provider === 'codex';
+  return store.agents.get(name)?.kind === 'mcp';
+};
+// What Settings → Connectors shows: every connector found, and who has which.
 const connectorInfo = () => ({
   connectors: connectors.list(),
-  bots: [...bots.bots.values()]
-    .filter((b) => b.provider === 'claude-code' || b.provider === 'codex')
-    .map((b) => ({ name: b.name, provider: b.provider, status: b.status, connectors: connectors.forBot(b.name) })),
+  bots: [
+    ...[...bots.bots.values()]
+      .filter((b) => b.provider === 'claude-code' || b.provider === 'codex')
+      .map((b) => ({ name: b.name, kind: 'bot', provider: b.provider, status: b.status, connectors: connectors.forBot(b.name) })),
+    ...store
+      .listAgents()
+      .filter((a) => a.kind === 'mcp' && !bots.bots.has(a.name) && (a.online || connectors.forBot(a.name).length))
+      .map((a) => ({ name: a.name, kind: 'agent', provider: a.client || 'mcp', status: a.online ? 'online' : 'offline', connectors: connectors.forBot(a.name) })),
+  ],
 });
 await bots.init();
 const sync = new Sync(store, DATA, { human: HUMAN });
@@ -85,6 +99,9 @@ const mcp = new Mcp(store, {
   reserved: () => new Set([HUMAN, SYSTEM_NAME, 'all', 'everyone', ...bots.names()]),
   startWorkshop: (args) => bots.startWorkshop(args),
 });
+const gateway = new Gateway(connectors, pkg.version);
+mcp.connectors = connectors;
+mcp.gateway = gateway;
 
 // ---------- live updates for the web UI (Server-Sent Events) ----------
 
@@ -481,6 +498,7 @@ function stopHub(code) {
   console.log(code === RESTART_CODE ? 'Restarting (admin panel)...' : 'Shutting down (admin panel)...');
   setTimeout(() => {
     store.saveNow();
+    gateway.close(); // connector processes started for MCP agents
     process.exit(code);
   }, 300);
 }
@@ -643,8 +661,7 @@ async function handleAdmin(req, res, url) {
     // Connectors (MCP servers) for the Claude Code and Codex bots (Settings → Connectors).
     case 'connectors/bot': {
       const name = need(cleanName(body.bot), 'bot');
-      const bot = bots.bots.get(name);
-      if (!bot || !['claude-code', 'codex'].includes(bot.provider)) throw httpError(400, `@${name} can't use connectors (only Claude Code and Codex bots can)`);
+      if (!canUseConnectors(name)) throw httpError(400, `@${name} can't use connectors (Claude Code and Codex bots, and agents connected over MCP, can)`);
       connectors.setBot(name, body.names);
       return send(res, 200, connectorInfo());
     }
