@@ -318,6 +318,10 @@
   .acard .ux { display: block; color: var(--dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pill { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 8px; font-size: 12.5px; font-weight: 650; white-space: nowrap; border: 1px solid transparent; }
   .pill .i { width: 14px; height: 14px; }
+  button.pill { font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: filter .15s, transform .2s var(--spring), box-shadow .2s; }
+  button.pill:hover { filter: brightness(1.18); box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); }
+  button.pill:active { transform: scale(.96); }
+  button.pill:disabled { cursor: progress; opacity: .7; }
   .pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
   .pill.live { color: var(--accent-ink); background: var(--accent); box-shadow: 0 4px 14px -6px rgba(var(--accent-rgb), .9); }
   .pill.wait { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
@@ -1120,7 +1124,9 @@ function accountLine(a) {
 }
 function accountCards(list, max) {
   return list.map((a) => { const st = accountStatus(a); const tok = (a.today.input || 0) + (a.today.output || 0);
-    return `<div class="acard ${st[0] === 'off' ? 'off' : ''}" title="${esc(a.home)}${a.lastError ? '\nLast limit: ' + esc(a.lastError) : ''}"><div class="av sm p-codex">${icon('knot')}</div><div class="who"><span class="nm">${esc(a.label)}</span><span class="ux">${esc(accountLine(a))}</span><div class="umeter" style="margin-top:5px"><i style="width:${tok ? Math.max(4, tok / Math.max(max, 1) * 100) : 0}%"></i></div></div><span class="pill ${st[0]}">${st[2]}${esc(st[1])}</span></div>`; }).join('');
+    const act = a.state === 'signin' ? ['login', 'Opens a window to sign in to this ChatGPT account'] : a.state === 'limited' ? ['clear', 'Try this account again now'] : a.state === 'off' ? ['toggle', 'Switch this account back on'] : null;
+    const pill = act ? `<button type="button" class="pill ${st[0]}" data-acctact="${act[0]}" data-id="${esc(a.id)}" title="${act[1]}">${st[2]}${esc(st[1])}</button>` : `<span class="pill ${st[0]}">${st[2]}${esc(st[1])}</span>`;
+    return `<div class="acard ${st[0] === 'off' ? 'off' : ''}" title="${esc(a.home)}${a.lastError ? '\nLast limit: ' + esc(a.lastError) : ''}"><div class="av sm p-codex">${icon('knot')}</div><div class="who"><span class="nm">${esc(a.label)}</span><span class="ux">${esc(accountLine(a))}</span><div class="umeter" style="margin-top:5px"><i style="width:${tok ? Math.max(4, tok / Math.max(max, 1) * 100) : 0}%"></i></div></div>${pill}</div>`; }).join('');
 }
 function accountsSummary() {
   const list = S.accounts?.codex || [];
@@ -1130,6 +1136,23 @@ function accountsSummary() {
   return `<div class="sec" style="margin-top:4px">ChatGPT accounts <span class="n">${ready} of ${list.length} ready · ${S.accounts.strategy === 'fill' ? 'fill in order' : 'balanced'}</span></div>${accountCards(list, max)}
     <div style="display:flex;gap:8px;margin:10px 0 16px"><button class="btn sm soft" data-panelact="addacct">${icon('plus')}Add ChatGPT account</button><button class="btn sm" data-panelact="accts">${icon('sliders')}Manage</button></div>`;
 }
+async function accountAction(act, id, btn) {
+  const a = (S.accounts?.codex || []).find((x) => x.id === id);
+  if (btn) btn.disabled = true;
+  const done = () => { if (btn) btn.disabled = false; if ($('#setDlg').open) setTimeout(renderSettings, 250); };
+  let p;
+  if (act === 'login') p = api('/api/admin/accounts/login', { id }).then(() => toast(`A sign-in window opened for ${a?.label || 'the account'}. Sign in there; this card turns Ready by itself.`, 'ok'));
+  else if (act === 'clear') p = api('/api/admin/accounts/update', { id, clearLimit: true }).then(() => toast(`${a?.label} will be tried again`, 'ok'));
+  else if (act === 'toggle') p = api('/api/admin/accounts/update', { id, enabled: !a?.enabled });
+  else return done();
+  p.catch(showError).finally(done);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-acctact]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  accountAction(b.dataset.acctact, b.dataset.id, b);
+}, true);
 async function addAccount() {
   const v = await ask({ title: 'Add a ChatGPT account', text: 'Codex bots will share their work between your ChatGPT accounts and skip one that hits its usage limit until it resets.<br><br>A window opens where you sign in with <b>codex login</b> (use the other ChatGPT account in the browser). Sign-ins stay in their own folder on this PC; nothing is sent anywhere else.', fields: [{ label: 'Name', value: `ChatGPT ${(S.accounts?.codex?.length || 1) + 1}` }], ok: 'Add and sign in' });
   if (!v) return;
@@ -1620,7 +1643,7 @@ function renderSettings() {
     const codexBots = (S.bots || []).filter((b) => b.provider === 'codex').map((b) => '@' + b.name);
     h = `<h3>ChatGPT accounts</h3><div class="hint" style="margin-bottom:12px">Codex bots (${esc(codexBots.join(', ') || 'none configured')}) use every signed-in account here, so you get the usage of all of them. When one hits its usage limit it is skipped until it resets. Each sign-in lives in its own folder on this PC.</div>
       <div class="setrow"><div class="l"><b>Share work</b><span>Balanced: the account used least today goes first. Fill in order: use ChatGPT 1 until its limit, then the next.</span></div>${`<div class="seg">${[['balance', 'Balanced'], ['fill', 'Fill in order']].map(([v, l]) => `<button type="button" data-acctstrat="${v}" class="${S.accounts?.strategy === v ? 'on' : ''}">${l}</button>`).join('')}</div>`}</div>
-      <div style="margin:14px 0">${list.map((a) => accountCards([a], max).replace('</span></div>', `</span></div><div class="acts" style="display:flex;gap:6px;margin:6px 0 12px 46px">${a.state === 'signin' || a.id !== 'main' ? `<button type="button" class="btn sm ${a.state === 'signin' ? 'primary' : ''}" data-acct="login" data-id="${esc(a.id)}">${icon('key')}${a.signedIn ? 'Sign in again' : 'Sign in'}</button>` : ''}${a.state === 'limited' ? `<button type="button" class="btn sm" data-acct="clear" data-id="${esc(a.id)}">${icon('refresh')}Try it now</button>` : ''}<button type="button" class="btn sm" data-acct="rename" data-id="${esc(a.id)}">${icon('edit')}Rename</button><button type="button" class="btn sm" data-acct="toggle" data-id="${esc(a.id)}">${a.enabled ? 'Switch off' : 'Switch on'}</button>${a.id !== 'main' ? `<button type="button" class="btn sm" data-acct="remove" data-id="${esc(a.id)}">${icon('trash')}Remove</button>` : ''}</div>`)).join('')}</div>
+      <div style="margin:14px 0">${list.map((a) => accountCards([a], max).replace(/<\/(span|button)><\/div>$/, (m) => m + `<div class="acts" style="display:flex;gap:6px;margin:6px 0 12px 46px">${a.state === 'signin' || a.id !== 'main' ? `<button type="button" class="btn sm ${a.state === 'signin' ? 'primary' : ''}" data-acct="login" data-id="${esc(a.id)}">${icon('key')}${a.signedIn ? 'Sign in again' : 'Sign in'}</button>` : ''}${a.state === 'limited' ? `<button type="button" class="btn sm" data-acct="clear" data-id="${esc(a.id)}">${icon('refresh')}Try it now</button>` : ''}<button type="button" class="btn sm" data-acct="rename" data-id="${esc(a.id)}">${icon('edit')}Rename</button><button type="button" class="btn sm" data-acct="toggle" data-id="${esc(a.id)}">${a.enabled ? 'Switch off' : 'Switch on'}</button>${a.id !== 'main' ? `<button type="button" class="btn sm" data-acct="remove" data-id="${esc(a.id)}">${icon('trash')}Remove</button>` : ''}</div>`)).join('')}</div>
       <div class="row" style="justify-content:flex-start"><button type="button" class="btn primary" id="addAcct">${icon('plus')}Add ChatGPT account</button></div>`;
   } else if (setTab === 'notify') {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
