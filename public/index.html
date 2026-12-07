@@ -2964,7 +2964,7 @@ function profFull(name, pr, { via = '', human = false, editable = false } = {}) 
   if (editable && !via) acts.push(`<button type="button" class="btn sm${isMe ? ' primary' : ''}" data-profedit="${esc(name)}">${icon('edit')}Edit profile</button>`);
   const role = !via && S.users && S.roles?.[name] ? (name === S.owner ? 'Owner' : S.roles[name] === 'admin' ? 'Admin' : 'Member') : '';
   const tab = pfState?.tab || 'board';
-  const tabs = [['board', 'Board'], ...(via ? [] : [['activity', 'Activity'], ['rooms', 'Rooms']])].map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-pftab="${k}">${l}</button>`).join('');
+  const tabs = [['board', 'Board'], ...(via ? [] : [['rooms', 'Rooms']])].map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-pftab="${k}">${l}</button>`).join('');
   return `<div class="pfull${pr.backdrop ? ' has-bk' : ''}" style="--c:${esc(c)}"><div class="bk">${pr.backdrop ? pfMedia(pr.backdrop) : ''}</div>
     <aside class="pl glass"><div class="bn">${pr.banner ? pfMedia(pr.banner) : ''}</div>
       <div class="top">${avatar(name, false, via ? (human ? pr : null) : pr)}</div>
@@ -2977,7 +2977,7 @@ function profFull(name, pr, { via = '', human = false, editable = false } = {}) 
     <section class="pr glass"><nav class="ptabs">${tabs}<button type="button" class="btn ghost x" data-closeprof title="Close">${icon('x')}</button></nav><div class="ppanel" id="pfPanel">${pfPanel(name, pr, tab, { isMe, editable })}</div></section></div>`;
 }
 function pfPanel(name, pr, tab, { isMe = false, editable = false } = {}) {
-  if (tab === 'activity' || tab === 'rooms') return '<div class="pf-empty">Loading…</div>';
+  if (tab === 'rooms') return '<div class="pf-empty">Loading…</div>';
   const out = [];
   if (pr.song) {
     const vid = isVid(pr.song);
@@ -3016,18 +3016,21 @@ function wireSong(autoplay) {
   mute.onclick = () => { el.muted = !el.muted; };
   el.addEventListener('error', () => { $('#pfTime').textContent = 'can\'t play this file'; });
   sync();
-  if (autoplay && P().profSongs !== false) el.play().catch(() => {});
+  // Starts as soon as the profile opens. If the window blocks sound until a click, the first click in the profile starts it.
+  if (autoplay && P().profSongs !== false) {
+    el.play().catch(() => {
+      const go = (e) => { if (!e.target.closest('#pfPlay')) el.play().catch(() => {}); };
+      $('#profDlg').addEventListener('pointerdown', go, { once: true });
+    });
+  }
 }
 async function fillProfileTab(name, tab) {
   const panel = $('#pfPanel'); if (!panel || !pfState) return;
-  if (tab === 'board') { wireSong(false); return; }
+  if (tab === 'board') { wireSong(true); return; }
   try {
-    const msgs = await api(`/api/messages?from=${encodeURIComponent(name)}&limit=${tab === 'rooms' ? 1000 : 40}`);
+    const msgs = await api(`/api/messages?from=${encodeURIComponent(name)}&limit=1000`);
     if (pfState?.name !== name || pfState.tab !== tab) return;
-    if (tab === 'activity') {
-      const list = msgs.filter((m) => m.kind !== 'system').reverse();
-      panel.innerHTML = list.length ? list.map((m) => `<div class="pf-act" data-room="${esc(m.room)}" data-closeprof><div class="h"><b>${esc(roomLabel(m.room, false))}</b><span>${esc(agoLong(m.ts))}</span></div><div class="t">${esc((m.text || (m.attachments?.length ? '[attachment]' : '')).slice(0, 400))}</div></div>`).join('') : '<div class="pf-empty">No messages you can see yet.</div>';
-    } else {
+    {
       const rooms = new Map();
       for (const r of agentOf(name)?.rooms ?? []) rooms.set(r, rooms.get(r) ?? 0);
       for (const m of msgs) rooms.set(m.room, (rooms.get(m.room) ?? 0) + 1);
