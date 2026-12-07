@@ -109,6 +109,18 @@ const signIns = new SignIns(accounts);
 bots.accounts = accounts;
 const connectors = new Connectors(DATA);
 bots.connectors = connectors;
+// Temporary public links to chat images: bots that have connectors this turn see one next to each picture,
+// so they can hand it to a tool (Astralis add_media fetches a URL). Signed with a secret made at start,
+// valid 30 minutes; GET /pub/img/<id>?e=&s= below. Only on a hub with a public address.
+const LINK_SECRET = crypto.randomBytes(32);
+const LINK_MS = 30 * 60_000;
+const linkSig = (id, exp) => crypto.createHmac('sha256', LINK_SECRET).update(`${id}.${exp}`).digest('hex').slice(0, 40);
+bots.imageLink = PUBLIC_URL
+  ? (id) => {
+      const exp = Date.now() + LINK_MS;
+      return `${PUBLIC_URL.replace(/\/+$/, '')}/pub/img/${id}?e=${exp}&s=${linkSig(id, exp)}`;
+    }
+  : null;
 // Who can be given connectors: the Claude Code / Codex bots, and agents connected over MCP (the hub runs
 // the connector for those and offers its tools through Crosstalk's own MCP server).
 const canUseConnectors = (name) => {
@@ -1590,6 +1602,16 @@ const server = http.createServer(async (req, res) => {
       if (!bg[1]) return serveMedia(req, res, path.join(here, 'public', 'bg', bg[2]), 'public, max-age=86400');
       if (!authed(req, url)) return unauthorized(res);
       return serveMedia(req, res, path.join(BG_DIR, bg[2]), 'private, max-age=31536000, immutable');
+    }
+    const pub = /^\/pub\/img\/([a-f0-9]{24}\.(?:png|jpg|gif|webp))$/.exec(url.pathname);
+    if (req.method === 'GET' && pub) {
+      const exp = Number(url.searchParams.get('e'));
+      const got = Buffer.from(String(url.searchParams.get('s') ?? ''));
+      const want = Buffer.from(Number.isFinite(exp) ? linkSig(pub[1], exp) : '');
+      const f = exp > Date.now() && want.length && got.length === want.length && crypto.timingSafeEqual(got, want) ? store.readImage(pub[1]) : null;
+      if (!f) return send(res, 404, { error: 'This link has expired or is not valid' });
+      res.writeHead(200, { 'content-type': f.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex' });
+      return res.end(f.buffer);
     }
     if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
       if (!authed(req, url)) return unauthorized(res);

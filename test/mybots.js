@@ -302,10 +302,27 @@ try {
     await turn({ from: 'k', text: 'copied from another hub', human: true, via: 'elsewhere' });
     assert.deepEqual(asked, ['cc:claude:k', 'cx:gpt:k'], "only the hub owner's own message opens their PC tools");
     assert.equal(claude.pcOwner, undefined, 'the turn view never writes to the bot');
+
+    // Pictures: a bot with tools this turn gets a temporary link per picture; without tools, none.
+    // A stand-in Codex (node script) answers with the prompt it was given.
+    const echo = path.join(tmp, 'echo-codex.mjs');
+    fs.writeFileSync(echo, "import fs from 'node:fs';let s='';process.stdin.on('data',(d)=>(s+=d)).on('end',()=>{const a=process.argv;fs.writeFileSync(a[a.indexOf('-o')+1],s);});");
+    gpt.exe = { cmd: process.execPath, pre: [echo] };
+    gpt.status = 'ready';
+    unit.imageLink = (id) => `https://hub.example/pub/img/${id}?e=1&s=sig`;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const pic = store.saveImage(png, 'pic.png');
+    const gptSaw = async (from, room) => {
+      store.post({ room, kind: 'chat', from, text: '@gpt import this', human: true, attachments: [pic] });
+      return (await unit.respond(gpt, room))?.text ?? '';
+    };
+    unit.pclink.codex = async () => null;
+    assert.ok((await gptSaw('k', 'pics1')).includes(`https://hub.example/pub/img/${pic.id}`), "the hub owner's turn: link given");
+    assert.ok(!(await gptSaw('dave', 'pics2')).includes('/pub/img/'), "someone else's turn: no tools, so no link");
     await sleep(300);
     store.saveNow();
   }
-  ok("hub bots use the hub owner's PC tools only when the hub owner asks");
+  ok("hub bots use the hub owner's PC tools only when the hub owner asks; picture links only with tools");
 
   console.log(`mybots: all ${passed} checks passed`);
 } catch (e) {
