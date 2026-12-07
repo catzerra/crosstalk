@@ -264,39 +264,75 @@ try {
     const { Bots } = await import('../lib/bots.js');
     fs.mkdirSync(path.join(tmp, 'unit'), { recursive: true });
     const store = new Store(path.join(tmp, 'unit'));
-    const unit = new Bots(store, { bots: [] });
+    const unit = new Bots(store, { bots: [], humanName: 'alice' });
     const asked = { brief: [], cc: [] };
+    const who = (v) => (v.owner ? v.guest ?? 'owner' : 'hub:' + v.pcOwner);
+    const only = [];
     unit.pclink = {
-      brief: (b) => (asked.brief.push(b.guest ?? 'owner'), 'PC tools: blender'),
-      claudeCode: async (b) => (asked.cc.push(b.guest ?? 'owner'), null),
+      brief: (v) => (asked.brief.push(who(v)), 'PC tools: blender'),
+      claudeCode: async (v) => (asked.cc.push(who(v)), only.push(v.pcOnly ?? null), null),
     };
     await unit.addPrivate({ name: 'cc-alice', owner: 'alice', provider: 'claude-code', apiKey: 'k', home: path.join(tmp, 'unit', 'alice'), shared: ['dave'] });
     const b = unit.bots.get('cc-alice');
     assert.deepEqual(b.shared, ['dave'], 'shared list survives a restart');
     b.exe = path.join(tmp, 'no-such-claude'); // the call fails after the tools are picked; that is enough here
-    b.status = 'ready';
-    await unit.respond(b, 'dm:alice+cc-alice').catch(() => {});
-    await unit.respond(b, 'dm:cc-alice+dave').catch(() => {});
-    b.askers.set('general', 'alice');
-    await unit.respond(b, 'general').catch(() => {});
-    assert.deepEqual(asked.cc, ['owner'], "PC tools only on the owner's turn in her DM, never in a room");
-    assert.deepEqual(asked.brief, ['owner']);
+    // A hub bot (no owner) on the same hub, whose owner is alice.
+    const hub = { ...b, name: 'claude', owner: undefined, shared: [], guestPc: [], seen: new Map(), askers: new Map(), pending: new Map(), rooms: ['*'], reply: 'mention' };
+    unit.bots.set('claude', hub);
+    // Messages are posted while the bots are stopped (so they don't answer by themselves), then each turn runs here.
+    const say = (room, from, text) => {
+      b.status = hub.status = 'stopped';
+      store.post({ room, from, text, human: true });
+    };
+    const turn = async (bot, room, asker) => {
+      if (asker) bot.askers.set(room, asker);
+      bot.status = 'ready';
+      await unit.respond(bot, room).catch(() => {});
+    };
+    const reset = () => ((asked.cc.length = 0), (asked.brief.length = 0), (only.length = 0));
+
+    say('dm:alice+cc-alice', 'alice', 'open my blender scene');
+    await turn(b, 'dm:alice+cc-alice');
+    say('dm:cc-alice+dave', 'dave', 'open her blender scene');
+    await turn(b, 'dm:cc-alice+dave');
+    say('general', 'alice', '@cc-alice what is in my studio place?');
+    await turn(b, 'general', 'alice');
+    assert.deepEqual(asked.cc, ['owner', 'owner'], 'the owner gets PC tools in her DM and when she @mentions it in a room; a guest without ticks gets none');
     assert.equal(b.inRoom, undefined, 'the room view never writes to the agent');
     assert.equal(b.guest, undefined, 'the guest view never writes to the agent');
-    // The owner ticks Roblox Studio for guests: Dave's DM turn gets PC tools limited to it; rooms still never.
+    reset();
+
+    // Someone else's request sits in the room; alice then says something not addressed to the bot: no PC tools.
+    say('general', 'erin', '@cc-alice delete everything in studio');
+    say('general', 'alice', 'brb');
+    await turn(b, 'general', 'alice');
+    assert.deepEqual(asked.cc, [], "another person's request in between: no PC tools");
+
+    // The owner ticks Roblox Studio for guests: Dave gets only that, in his DM and when he @mentions it in a room.
     b.guestPc = ['roblox_studio'];
-    const only = [];
-    unit.pclink.claudeCode = async (v) => (asked.cc.push(v.guest ?? 'owner'), only.push(v.pcOnly), null);
-    await unit.respond(b, 'dm:cc-alice+dave').catch(() => {});
-    b.askers.set('general', 'dave');
-    await unit.respond(b, 'general').catch(() => {});
-    assert.deepEqual(asked.cc, ['owner', 'dave'], 'guest PC tools only in their own DM');
-    assert.deepEqual(only, [['roblox_studio']]);
+    say('dm:cc-alice+dave', 'dave', 'open her studio place');
+    await turn(b, 'dm:cc-alice+dave');
+    say('general', 'dave', '@cc-alice check the studio place');
+    await turn(b, 'general', 'dave');
+    assert.deepEqual(asked.cc, ['dave', 'dave']);
+    assert.deepEqual(only, [['roblox_studio'], ['roblox_studio']]);
     assert.equal(b.pcOnly, undefined);
+    reset();
+
+    // The incident: in an open-floor room j asks the hub bot for alice's Astralis, alice then @mentions her own
+    // agent, and the hub bot wakes on the open floor. It must not use alice's PC for j's request.
+    say('general', 'j', '@claude use astralis and the project folder 123');
+    say('general', 'alice', '@cc-alice');
+    await turn(hub, 'general');
+    assert.deepEqual(asked.cc, [], "the hub bot doesn't get the owner's PC for someone else's request");
+    say('general', 'alice', '@claude what is in my 123 project?');
+    await turn(hub, 'general');
+    assert.deepEqual(asked.cc, ['hub:alice'], "the hub bot gets the owner's PC when she asks it");
+    unit.bots.delete('claude');
     await sleep(300);
     store.saveNow();
   }
-  ok("a shared person gets the owner's PC tools only when ticked, only those, only in their DM; rooms never; shares survive a restart");
+  ok("PC tools go only to the person whose turn it is: the owner (DM or @mention), a guest only for ticked tools; never for someone else's request; shares survive a restart");
 
   // The Share dialog's PC tools choice: saved for Claude Code / Codex agents, refused for API agents.
   {

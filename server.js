@@ -187,6 +187,8 @@ bots.mayUse = (bot, from) => {
   const who = isPerson(from) ? from : agentOwner(from);
   return !who || who === HUMAN || userBots.hubShared(bot).includes(who);
 };
+bots.usersMode = USERS_MODE;
+bots.hubSharedOf = (bot) => (USERS_MODE ? userBots.hubShared(bot) : []);
 bots.canSee = (name, room) => canSeeRoom({ name }, room);
 store.ownerOf = (n) => agentOwner(n);
 bots.hiddenFrom = hiddenFrom;
