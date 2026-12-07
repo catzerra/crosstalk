@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, MAX_FILE_BYTES, isTextFile } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, MAX_FILE_BYTES, isTextFile } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { presetsForUi } from './lib/presets.js';
@@ -1299,7 +1299,7 @@ async function handleApi(req, res, url, me) {
       const name = profileTarget(body.name, me);
       const patch = {};
       for (const k of ['display', 'about', 'color']) if (body[k] !== undefined) patch[k] = body[k];
-      for (const k of ['avatar', 'banner']) if (body[k] === '' || body[k] === null) patch[k] = '';
+      for (const k of PROFILE_IMAGES) if (body[k] === '' || body[k] === null) patch[k] = '';
       return send(res, 200, store.setProfile(name, patch));
     }
     // Your @username on this hub. Saved as CROSSTALK_HUMAN in .env; the hub restarts to use it.
@@ -1887,10 +1887,10 @@ function profileTarget(raw, me = { name: HUMAN, role: 'admin' }) {
   if (name !== me.name && name !== HUMAN && !store.agents.has(name)) throw httpError(404, `No one called @${name} here`);
   return name;
 }
-// POST /api/profile/image?name=<who>&slot=avatar|banner, body = the image (png, jpg, webp or gif, up to 10 MB)
+// POST /api/profile/image?name=<who>&slot=avatar|banner|backdrop, body = the image (png, jpg, webp or gif, up to 10 MB)
 async function saveProfileImage(req, res, url, me) {
   const name = profileTarget(url.searchParams.get('name'), me);
-  const slot = url.searchParams.get('slot') === 'banner' ? 'banner' : 'avatar';
+  const slot = PROFILE_IMAGES.includes(url.searchParams.get('slot')) ? url.searchParams.get('slot') : 'avatar';
   const buf = await readRaw(req, MAX_IMAGE_BYTES);
   let img;
   try {

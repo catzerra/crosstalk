@@ -268,6 +268,15 @@
   .pcard .acts { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   #profDlg { padding: 0; width: min(420px, 94vw); background: var(--panel); }
   #profDlg .pcard { border: 0; border-radius: 0; }
+  /* profile background: one picture behind the whole card, darkened toward the text */
+  .pcard.has-bk { position: relative; isolation: isolate; }
+  .pcard > .bk { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+  .pcard > .bk img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pcard > .bk::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0 30%, color-mix(in srgb, var(--panel) 50%, transparent) 55%, color-mix(in srgb, var(--panel) 80%, transparent) 100%); }
+  .pcard.has-bk .bn { background: transparent; }
+  .pcard.has-bk .top .av { box-shadow: 0 0 0 4px color-mix(in srgb, var(--panel) 60%, transparent); }
+  .pcard.has-bk .pb { text-shadow: 0 1px 3px #000c; }
+  .pcard.has-bk .handle { color: color-mix(in srgb, var(--dim) 60%, #fff); }
   .pf-edit { display: grid; gap: 12px; margin-top: 14px; }
   .pf-drop { position: relative; }
   .pf-drop.over::after { content: 'Drop to use this picture'; position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 35%, transparent); color: #fff; font-weight: 600; border-radius: inherit; }
@@ -2748,7 +2757,7 @@ $('#setDlg').addEventListener('drop', (e) => { e.preventDefault(); $('#bgDrop')?
 $('#setDlg').addEventListener('click', (e) => {
   const nav = e.target.closest('[data-set]'); if (nav) { setTab = nav.dataset.set; renderSettings(); return; }
   const pw = e.target.closest('[data-pfwho]'); if (pw) { profTarget = pw.dataset.pfwho; renderSettings(); return; }
-  const pp = e.target.closest('[data-pfpick]') || e.target.closest('[data-pfdrop]'); if (pp) { pickProfile(profTarget, pp.dataset.pfpick || pp.dataset.pfdrop); return; }
+  const pp = e.target.closest('[data-pfpick]') || (!e.target.closest('button, a, input') && e.target.closest('[data-pfdrop]')); if (pp) { pickProfile(profTarget, pp.dataset.pfpick || pp.dataset.pfdrop); return; }
   const pc = e.target.closest('[data-pfclear]'); if (pc) { saveProfileField(profTarget, { [pc.dataset.pfclear]: '' }); return; }
   const pk = e.target.closest('[data-pfcolor]'); if (pk) { saveProfileField(profTarget, { color: pk.dataset.pfcolor }); return; }
   if (e.target.closest('#pfUserSave')) { changeUsername($('#pfUser').value); return; }
@@ -2794,9 +2803,9 @@ function profCard(name, pr, { via = '', human = false, editable = false, preview
     acts.push(`<button type="button" class="btn sm" data-setrole="${esc(name)}" data-role="${adm ? 'member' : 'admin'}">${icon('shield')}${adm ? 'Make member' : 'Make admin'}</button>`);
   }
   if (editable && !via && !preview) acts.push(`<button type="button" class="btn sm primary" data-profedit="${esc(name)}">${icon('edit')}Edit profile</button>`);
-  return `<div class="pcard" style="--c:${esc(c)}"><div class="bn pf-drop" ${editable ? `data-pfdrop="banner" data-pfname="${esc(name)}"` : ''}>${pr.banner ? `<img src="${fileUrl(pr.banner)}" alt="">` : ''}</div>
+  return `<div class="pcard${pr.backdrop ? ' has-bk' : ''}" style="--c:${esc(c)}">${pr.backdrop ? `<div class="bk"><img src="${fileUrl(pr.backdrop)}" alt=""></div>` : ''}<div class="bn pf-drop" ${editable ? `data-pfdrop="banner" data-pfname="${esc(name)}"` : ''}>${pr.banner ? `<img src="${fileUrl(pr.banner)}" alt="">` : ''}</div>
     <div class="top"><span class="pf-drop" style="border-radius:22px" ${editable ? `data-pfdrop="avatar" data-pfname="${esc(name)}"` : ''}>${avatar(name, false, via ? (human ? pr : null) : pr)}</span></div>
-    <div class="pb"><h4>${esc(title)}</h4><div class="handle">@${esc(name)}${kind}</div>${sub ? `<div class="handle">${sub}</div>` : ''}<div class="about">${esc(pr.about || '')}</div>${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div></div>`;
+    <div class="pb pf-drop" ${editable ? `data-pfdrop="backdrop" data-pfname="${esc(name)}"` : ''}><h4>${esc(title)}</h4><div class="handle">@${esc(name)}${kind}</div>${sub ? `<div class="handle">${sub}</div>` : ''}<div class="about">${esc(pr.about || '')}</div>${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div></div>`;
 }
 function openProfile(name, { via = '', human = false } = {}) {
   const pr = via ? (human ? peerProfile(via) : null) : profileOf(name);
@@ -2822,7 +2831,7 @@ async function uploadProfile(name, slot, file) {
   if (!file) return;
   if (!PROF_TYPES.test(file.type)) return toast('Use a PNG, JPG, WebP or GIF', 'bad');
   if (file.size > 10 * 1024 * 1024) return toast('That picture is over 10 MB', 'bad');
-  toast(`Uploading ${slot === 'banner' ? 'banner' : 'picture'}…`);
+  toast(`Uploading ${slot === 'banner' ? 'banner' : slot === 'backdrop' ? 'background' : 'picture'}…`);
   try {
     const res = await fetch(`/api/profile/image?name=${encodeURIComponent(name)}&slot=${slot}`, { method: 'POST', headers: { ...AUTH, 'content-type': file.type }, body: file });
     const d = await res.json().catch(() => ({}));
@@ -2975,12 +2984,13 @@ function profileTab() {
   if (!people.includes(profTarget)) profTarget = S.human;
   const name = profTarget, pr = profileOf(name) || {}, me = name === S.human;
   const who = people.map((n) => `<button type="button" class="${n === name ? 'on' : ''}" data-pfwho="${esc(n)}">${avatar(n, true)}${n === S.human ? esc(profileOf(n)?.display || '@' + n) : '@' + esc(n)}</button>`).join('');
-  return `<h3>Profile</h3><div class="hint" style="margin-bottom:12px">How you, and the agents and bots on this hub, look in the chat. Pictures and banners can be PNG, JPG, WebP or <b>GIF</b> (animated GIFs play), up to 10 MB. Drop a file on the picture or the banner.</div>
+  return `<h3>Profile</h3><div class="hint" style="margin-bottom:12px">How you, and the agents and bots on this hub, look in the chat. Pictures and banners can be PNG, JPG, WebP or <b>GIF</b> (animated GIFs play), up to 10 MB. Drop a file on the picture, the banner or the card (for the background).</div>
     <div class="pf-who">${who}</div>
     ${profCard(name, pr, { editable: true, preview: true })}
     <div class="pf-edit">
       <div class="setrow"><div class="l"><b>Picture</b><span>${pr.avatar ? 'Square works best' : 'None: a letter or the AI\'s logo'}</span></div><div class="row" style="gap:8px">${pr.avatar ? `<button type="button" class="btn sm" data-pfclear="avatar">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="avatar">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Banner</b><span>${pr.banner ? 'Wide images work best (about 3:1)' : 'None: a colour gradient'}</span></div><div class="row" style="gap:8px">${pr.banner ? `<button type="button" class="btn sm" data-pfclear="banner">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="banner">${icon('image')}Choose…</button></div></div>
+      <div class="setrow"><div class="l"><b>Background</b><span>${pr.backdrop ? 'Fills the whole card behind your name' : 'None: just the banner'}</span></div><div class="row" style="gap:8px">${pr.backdrop ? `<button type="button" class="btn sm" data-pfclear="backdrop">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="backdrop">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Banner colour</b><span>Behind the banner, or instead of one</span></div><div class="row" style="gap:8px">${pr.color ? `<button type="button" class="btn sm" data-pfcolor="">Reset</button>` : ''}<input type="color" data-pfcolorpick value="${esc(pr.color || '#5b8cff')}" style="width:40px;height:30px;padding:2px"></div></div>
       <div class="setrow"><div class="l"><b>Display name</b><span>Shown on messages; ${me ? 'empty: your @username' : 'empty: the @name'}</span></div><input type="text" maxlength="40" data-pffield="display" value="${esc(pr.display || '')}" placeholder="${esc(name)}" style="width:220px"></div>
       <div><div class="l" style="margin-bottom:6px"><b>About</b> <span class="dim" style="font-size:12px">up to 300 characters</span></div><textarea maxlength="300" data-pffield="about" placeholder="${me ? 'A line about you' : 'What this agent is good at'}">${esc(pr.about || '')}</textarea></div>
