@@ -231,7 +231,7 @@ const snapshot = (viewer = null) => {
     });
     out.bots = base.bots.filter((b) => !hide.has(b.name));
     out.mybots = userBots.list(viewer.name);
-    out.botKinds = Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, { label: v.label, model: v.model, keyHint: v.keyHint, custom: Boolean(v.custom), cli: Boolean(v.cli), risky: Boolean(v.risky) }]));
+    out.botKinds = Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, { label: v.label, model: v.model, keyHint: v.keyHint, custom: Boolean(v.custom), cli: Boolean(v.cli), risky: Boolean(v.risky), pc: Boolean(v.pc) }]));
     out.botSettings = userBots.settings;
     out.mysignins = accounts.info(viewer.name);
     out.mypc = pcLink.status(viewer.name);

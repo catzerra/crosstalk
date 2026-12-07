@@ -44,6 +44,10 @@
     <button class="switch" id="share" title="Share PC tools"></button>
   </div>
 
+  <h2>Mnemos</h2>
+  <div class="dim small" style="margin-bottom:8px">Your Mnemos agents on the server (Settings → AI agents → Mnemos) answer from this PC, on your own Mnemos plan, while this app is open. People you share an agent with get read-only Mnemos.</div>
+  <div class="card" id="mnemos"><span class="dim">Looking…</span></div>
+
   <h2>Connectors to share</h2>
   <div class="dim small" style="margin-bottom:8px">Only the ticked ones run, and only when one of your agents calls them. <button class="link" id="refresh">Look again</button></div>
   <div class="card" id="list"><span class="dim">Looking…</span></div>
@@ -78,6 +82,7 @@ function render() {
   $('stateText').textContent = title + (V.state === 'online' && V.you ? ` as @${V.you}` : '');
   $('stateMore').textContent = V.error || more;
   $('share').classList.toggle('on', V.share);
+  renderMnemos();
   $('list').innerHTML = V.connectors.length
     ? V.connectors.map((c) => `<div class="conn"><label><input type="checkbox" data-name="${esc(c.name)}" ${c.shared ? 'checked' : ''}><div class="grow"><b>${esc(c.name)}</b> <span class="dim small">${esc(c.source)}</span>${
         c.shared && c.tools != null ? ` <span class="small ${c.error ? 'err' : 'okc'}">${c.error ? 'failed: ' + esc(c.error) : c.tools + ' tools'}</span>` : ''
@@ -87,6 +92,23 @@ function render() {
     ? `<table>${V.log.map((e) => `<tr><td class="dim">${new Date(e.at).toLocaleTimeString()}</td><td>@${esc(e.bot)}</td><td>${esc(e.connector)} · ${esc(e.tool)}</td><td class="${e.status === 'error' ? 'err' : e.status === 'ok' ? 'okc' : 'dim'}">${esc(e.status)}${e.ms != null ? ' · ' + (e.ms / 1000).toFixed(1) + ' s' : ''}${e.error ? '<div class="small">' + esc(e.error) + '</div>' : ''}</td></tr>`).join('')}</table>`
     : '<span class="dim">None yet.</span>';
 }
+function renderMnemos() {
+  const m = V.mnemos;
+  if (!m.installed) return ($('mnemos').innerHTML = '<span class="dim">Mnemos is not installed on this PC.</span>');
+  const signed = m.signingIn ? '<span class="dim">Signing in: finish it in your browser…</span>'
+    : !m.checked ? '<span class="dim">Checking the Mnemos sign-in…</span>'
+    : m.signedIn ? `<span class="okc">Signed in</span> <span class="dim">${esc(m.account)}${m.plan ? ' · ' + esc(m.plan) : ''}</span>`
+    : '<span class="err">Not signed in</span>';
+  $('mnemos').innerHTML = `
+    <div class="row"><div class="grow"><b>Answer for my Mnemos agents</b><div class="dim small">${m.on && !V.share ? 'Also turn on PC tools above, or the server can’t reach this PC.' : 'Runs the Mnemos app’s CLI here for each message.'}</div></div><button class="switch ${m.on ? 'on' : ''}" id="mnOn"></button></div>
+    <div class="conn row"><div class="grow">${signed}${m.error ? '<div class="small err">' + esc(m.error) + '</div>' : ''}</div><button class="link" id="mnLogin">${m.signedIn ? 'Sign in again' : 'Sign in'}</button></div>
+    <div class="conn row"><div class="grow">Works in <span class="mono">${esc(m.dir)}</span></div><button class="link" id="mnDir">Change</button></div>
+    <div class="conn"><label><input type="checkbox" id="mnWrite" ${m.write ? 'checked' : ''}><div class="grow">Let Mnemos change files when I ask<div class="dim small">Only in your own DMs with your Mnemos agent. Off: it can read but not change anything.</div></div></label></div>`;
+  $('mnOn').onclick = async () => { await window.pcTools.setMnemos({ on: !m.on }); if (!m.on && !V.share) await window.pcTools.setShare(true); load(); };
+  $('mnLogin').onclick = () => { window.pcTools.mnemosLogin().then(() => load()); setTimeout(load, 300); };
+  $('mnDir').onclick = async () => { await window.pcTools.mnemosDir(); load(); };
+  $('mnWrite').onchange = async (e) => { await window.pcTools.setMnemos({ write: e.target.checked }); load(); };
+}
 $('share').onclick = async () => { await window.pcTools.setShare(!V.share); load(); };
 $('refresh').onclick = () => load(true);
 $('list').addEventListener('change', async () => {
@@ -95,7 +117,7 @@ $('list').addEventListener('change', async () => {
   load();
 });
 window.pcTools.onUpdate(() => load());
-load(true);
+load(true).then(() => { if (V.mnemos.installed && !V.mnemos.checked) window.pcTools.mnemosCheck().then(() => load()); });
 </script>
 </body>
 </html>

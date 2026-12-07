@@ -246,6 +246,30 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('pctools:connectors', async (e, names) => {
     if (fromPcWin(e)) await pcTools.setConnectors(names);
   });
+  // Mnemos (desktop/mnemos.js): on/off, working folder, allow changes, sign-in.
+  ipcMain.handle('pctools:mnemos', async (e, patch) => {
+    if (!fromPcWin(e)) return;
+    const p = patch && typeof patch === 'object' ? patch : {};
+    await pcTools.setMnemos({ ...(typeof p.on === 'boolean' ? { on: p.on } : {}), ...(typeof p.write === 'boolean' ? { write: p.write } : {}) });
+  });
+  ipcMain.handle('pctools:mnemosDir', async (e) => {
+    if (!fromPcWin(e)) return;
+    const r = await dialog.showOpenDialog(pcWin, { title: 'Folder Mnemos works in', properties: ['openDirectory'], defaultPath: pcTools.settings.mnemosDir || undefined });
+    if (!r.canceled && r.filePaths[0]) await pcTools.setMnemos({ dir: r.filePaths[0] });
+  });
+  ipcMain.handle('pctools:mnemosCheck', async (e) => (fromPcWin(e) ? pcTools.mnemosCheck() : null));
+  ipcMain.handle('pctools:mnemosLogin', async (e) => {
+    if (!fromPcWin(e)) return null;
+    // Only Mnemos' own sign-in page is opened.
+    return pcTools.mnemosSignIn((url) => {
+      try {
+        const u = new URL(url);
+        if (u.protocol === 'https:' && u.hostname.endsWith('holberg.cloud')) shell.openExternal(u.href);
+      } catch {
+        /* not a URL */
+      }
+    });
+  });
   ipcMain.on('pctools:open', (e) => {
     try {
       if (allowedOrigin(new URL(e.senderFrame?.url ?? ''))) openPcTools();
