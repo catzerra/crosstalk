@@ -273,10 +273,35 @@ try {
     assert.deepEqual(asked.brief, ['owner']);
     assert.equal(b.inRoom, undefined, 'the room view never writes to the agent');
     assert.equal(b.guest, undefined, 'the guest view never writes to the agent');
+    // The owner ticks Roblox Studio for guests: Dave's DM turn gets PC tools limited to it; rooms still never.
+    b.guestPc = ['roblox_studio'];
+    const only = [];
+    unit.pclink.claudeCode = async (v) => (asked.cc.push(v.guest ?? 'owner'), only.push(v.pcOnly), null);
+    await unit.respond(b, 'dm:cc-alice+dave').catch(() => {});
+    b.askers.set('general', 'dave');
+    await unit.respond(b, 'general').catch(() => {});
+    assert.deepEqual(asked.cc, ['owner', 'dave'], 'guest PC tools only in their own DM');
+    assert.deepEqual(only, [['roblox_studio']]);
+    assert.equal(b.pcOnly, undefined);
     await sleep(300);
     store.saveNow();
   }
-  ok("a shared person's turn or a room turn never gets the owner's PC tools; shares survive a restart");
+  ok("a shared person gets the owner's PC tools only when ticked, only those, only in their DM; rooms never; shares survive a restart");
+
+  // The Share dialog's PC tools choice: saved for Claude Code / Codex agents, refused for API agents.
+  {
+    const ccName = (await bob.req('/api/state')).data.mybots.find((x) => x.kind === 'claude-code').name;
+    const r = await bob.req('/api/mybots', { action: 'share', name: ccName, people: ['carola'], pcTools: ['roblox_studio', 'astralis', 'bad name!'] });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.data.pcTools, ['roblox_studio', 'astralis']);
+    assert.deepEqual((await bob.req('/api/state')).data.mybots.find((x) => x.name === ccName).guestPc, ['roblox_studio', 'astralis']);
+    // Changing only the people (the Users tab) keeps the PC tools choice; unsharing clears it.
+    assert.deepEqual((await bob.req('/api/mybots', { action: 'share', name: ccName, people: ['carola', 'owner'] })).data.pcTools, ['roblox_studio', 'astralis']);
+    assert.deepEqual((await bob.req('/api/mybots', { action: 'share', name: ccName, people: [] })).data.pcTools, []);
+    const api = (await bob.req('/api/state')).data.mybots.find((x) => x.kind === 'echo' || x.kind === 'claude');
+    if (api) assert.equal((await bob.req('/api/mybots', { action: 'share', name: api.name, people: ['carola'], pcTools: ['blender'] })).status, 400);
+    ok('the PC tools choice is saved per agent, kept when only people change, cleared when unshared');
+  }
 
   // Hub bots (@claude, @gpt): the hub owner's PC tools only on a turn the hub owner asked for.
   {

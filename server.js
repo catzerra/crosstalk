@@ -1169,9 +1169,10 @@ async function handleApi(req, res, url, me) {
         // Codex can read files on the server: a member shares one only when the owner allows Codex for members;
         // the hub owner can always share their own.
         if (BOT_KINDS[e.kind]?.risky && !isOwner && !userBots.settings.memberCodex && (body.people ?? []).length) throw httpError(400, 'Codex agents can be shared only when the hub owner lets members add Codex agents');
-        const shared = try400(() => userBots.share(ME, name, body.people, (n) => n === HUMAN || users.has(n)));
+        // pcTools: which of your PC tools (Crosstalk Desktop) those people may use through it, in their DM with it.
+        const shared = try400(() => userBots.share(ME, name, body.people, (n) => n === HUMAN || users.has(n), Array.isArray(body.pcTools) ? body.pcTools : undefined));
         broadcastState();
-        return send(res, 200, { ok: true, shared });
+        return send(res, 200, { ok: true, shared, pcTools: userBots.list(ME).find((b) => b.name === name)?.guestPc ?? [] });
       }
       if (body.action === 'settings') {
         if (!isOwner) throw httpError(403, 'Only the hub owner can change that');
