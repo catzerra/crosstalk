@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 // It can also check for a newer Crosstalk Desktop and start the update (the page's "Check for updates").
 contextBridge.exposeInMainWorld('crosstalkDesktop', {
-  version: '1.5.0',
+  version: '1.5.1',
   platform: process.platform,
   pcTools: true,
   openPcTools: () => ipcRenderer.send('pctools:open'),
