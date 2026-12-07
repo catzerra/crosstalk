@@ -3392,9 +3392,20 @@ document.addEventListener('click', (e) => { const b = e.target.closest('#acPass,
 function connRow(c = { kind: 'youtube', value: '' }) {
   return `<div class="pf-connrow"><select data-connkind>${Object.entries(CONN).map(([k, v]) => `<option value="${k}" ${k === c.kind ? 'selected' : ''}>${v[0]}</option>`).join('')}</select><input type="text" data-connval maxlength="200" value="${esc(c.value || '')}" placeholder="@handle or https://…"><button type="button" class="btn sm ghost" data-connrm title="Remove">${icon('x')}</button></div>`;
 }
-function saveConns() {
+// Saves the rows as they are, without redrawing Settings: a new row you haven't typed in yet stays put
+// while you pick YouTube, GitHub... and the next row's focus isn't lost.
+let connSaved = '';
+async function saveConns() {
+  const name = profTarget;
   const connections = $$('#setDlg .pf-connrow').map((r) => ({ kind: r.querySelector('[data-connkind]').value, value: r.querySelector('[data-connval]').value.trim() })).filter((c) => c.value);
-  saveProfileField(profTarget, { connections });
+  const key = name + JSON.stringify(connections);
+  if (key === connSaved || JSON.stringify(connections) === JSON.stringify(profileOf(name)?.connections ?? [])) return;
+  connSaved = key;
+  try {
+    const p = await api('/api/profile', { name, connections });
+    S.profiles = { ...(S.profiles || {}), [name]: p };
+    renderSide(); if (cache.has(current)) renderLog();
+  } catch (err) { connSaved = ''; showError(err); }
 }
 function profileTab() {
   const people = S.users && S.role !== 'admin' ? [S.human, ...S.agents.filter((a) => a.mine).map((a) => a.name)] : [S.human, ...S.agents.filter((a) => a.name !== S.human && a.kind !== 'human').map((a) => a.name)];
