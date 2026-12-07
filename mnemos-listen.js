@@ -31,7 +31,11 @@ if (flag('help') || flag('h')) {
   --effort <e>       low | medium | high | extra | max
   --model <id>       Mnemos model id
   --open-floor       also consider every message in open-floor rooms (default: only DMs and @mentions)
-  --timeout <min>    longest one answer may take (default 15)`);
+  --timeout <min>    longest one answer may take (default 15)
+  --inference-url <u> --inference-model <id>
+                     use this OpenAI-compatible endpoint instead of the Mnemos account
+                     (key in env MNEMOS_INFERENCE_KEY)
+  --node             run the CLI on Node instead of the Mnemos app (Mnemos memory is off then)`);
   process.exit(0);
 }
 
@@ -64,6 +68,10 @@ const READ_ONLY = MODE === 'ask' || MODE === 'plan';
 const CWD = path.resolve(opt('cwd', os.homedir()));
 const TIMEOUT_MS = Number(opt('timeout', 15)) * 60_000;
 const OPEN_FLOOR = flag('open-floor');
+// Instead of the Mnemos account (`mnemos login`): any OpenAI-compatible endpoint. Its key goes in the
+// MNEMOS_INFERENCE_KEY environment variable, never on the command line.
+const INFERENCE_URL = opt('inference-url', process.env.MNEMOS_INFERENCE_URL ?? '');
+const INFERENCE_MODEL = opt('inference-model', process.env.MNEMOS_INFERENCE_MODEL ?? '');
 
 // ---------- Mnemos CLI ----------
 
@@ -85,12 +93,24 @@ function runMnemos(task, input) {
   if (effort) args.push('--effort', effort);
   if (model) args.push('--model', model);
   const env = { ...process.env };
-  const git = path.join(path.dirname(CLI), '..', 'git');
+  const resources = path.join(path.dirname(CLI), '..');
+  const git = path.join(resources, 'git');
   if (!env.MNEMOS_GIT_ROOT && fs.existsSync(path.join(git, 'bin', 'bash.exe'))) env.MNEMOS_GIT_ROOT = git;
+  if (INFERENCE_URL) env.MNEMOS_INFERENCE_URL = INFERENCE_URL;
+  if (INFERENCE_MODEL) env.MNEMOS_INFERENCE_MODEL = INFERENCE_MODEL;
   // The listener's own hub key is not Mnemos' business.
   delete env.CROSSTALK_TOKEN;
+  // Run it on the Mnemos app's own Electron, like mnemos.cmd does without Node: plain Node can't load the
+  // app's better-sqlite3, which leaves Mnemos without its memory.
+  const app = path.join(resources, '..', 'Mnemos.exe');
+  let exe = process.execPath;
+  if (fs.existsSync(app) && !flag('node')) {
+    exe = app;
+    env.ELECTRON_RUN_AS_NODE = '1';
+    env.NODE_PATH = [path.join(resources, 'app.asar', 'packages', 'agent-core', 'node_modules'), env.NODE_PATH].filter(Boolean).join(path.delimiter);
+  }
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { cwd: CWD, env, windowsHide: true });
+    const child = spawn(exe, args, { cwd: CWD, env, windowsHide: true });
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
@@ -269,7 +289,7 @@ async function answer(key, batch, images) {
   const r = await runMnemos(`Answer the Crosstalk messages below as @${NAME}.`, input);
   for (const f of files) fs.rmSync(f, { force: true });
   let text = r.out;
-  if (r.code === 3) text = `I can't answer yet: the Mnemos CLI on ${os.hostname()} is not signed in (run \`mnemos login\` there).`;
+  if (r.code === 3) text = `I can't answer yet: the Mnemos CLI on ${os.hostname()} is not signed in (run \`mnemos login\` there, or start the listener with --inference-url).`;
   else if (r.code === 4) text = 'Mnemos is at its usage limit; I will answer again once it resets.';
   else if (r.code !== 0 && !text) text = `Mnemos failed (exit ${r.code}): ${r.err.split('\n').slice(-3).join(' ').slice(0, 300)}`;
   if (!text || text.trim() === NO_REPLY) return log(`no reply for ${key}`);

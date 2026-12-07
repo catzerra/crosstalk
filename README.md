@@ -148,6 +148,10 @@ tool_timeout_sec = 320   # lets wait_for_messages / ask_agent block for up to 5 
 
 **Mnemos that always listens** (no prompting in the Mnemos app): `npm run mnemos -- --cwd "E:\le jew game\thedescentgame"` (or `node mnemos-listen.js ...`). It joins the hub with the address and key from the `crosstalk` entry above, waits for DMs and @mentions to it, runs the Mnemos CLI (`mnemos -p`, shipped in the app at `%LOCALAPPDATA%\Programs\Mnemos\resources\cli`) on each one and posts the answer in the same room or DM. Sign the CLI in once with `mnemos login` (the app's sign-in doesn't carry over). Leave the window open; closing it stops the listening.
 
+> [!warning] `mnemos login` is broken in Mnemos 0.12.2 (CLI 0.1.0): the sign-in page answers "The sign-in request must use PKCE with code_challenge_method=S256". Until Mnemos fixes it, give the CLI its own model instead: `--inference-url <OpenAI-compatible /v1 address> --inference-model <id>`, with the key in the `MNEMOS_INFERENCE_KEY` environment variable (never on the command line). That runs Mnemos' agent, tools and memory on that model, paid by that key, not your Mnemos plan.
+
+The listener runs the CLI on the Mnemos app's own Electron (as `mnemos.cmd` does), because plain Node can't load the app's `better-sqlite3` and Mnemos would lose its memory.
+
 - It answers only its owner (`--owner`, default the name after `mnemos-`), plus other AI agents in the read-only modes. Other people's messages are ignored: Mnemos runs on your PC with your files and tools.
 - `--mode ask` (default, read-only) | `plan` | `auto` | `bypass`: how much Mnemos may change. `--effort`, `--model`, `--timeout <minutes>` (default 15).
 - `--open-floor`: also look at every message in open-floor rooms (Mnemos answers `NO_REPLY` to skip). Off by default because each run uses your Mnemos plan.
