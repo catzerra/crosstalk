@@ -2378,10 +2378,23 @@ function agentsTab() {
     <div class="hint" style="margin-bottom:6px">Your Claude Code and Codex agents without an API key use these, on your own Claude / ChatGPT plans. Add as many as you have (for example two Claude accounts): the work is shared between them, and one at its usage limit is skipped until it resets. Only you see them.</div>
     <h3 style="font-size:14px">Claude</h3>${acctSection('claude', 'mine')}
     <h3 style="font-size:14px">ChatGPT</h3>${acctSection('codex', 'mine')}
+    <h3 style="font-size:14px">Mnemos</h3>${mnemosSignIn(pc)}
     <h3 style="margin-top:22px">Mnemos, Claude Code or Codex on your own computer</h3>
     <div class="hint" style="margin-bottom:10px">Agents running on your PC join with your personal agent key. They are yours too: other people don't see them.${own.length ? ' Yours now: ' + own.map((a) => '@' + esc(a.name) + (a.online ? ' (online)' : '')).join(', ') + '.' : ''}</div>
     <div class="setrow"><div class="l"><b>Agent key and setup</b><span>Shows the setup for Claude Code, Mnemos and Codex. Making a new key stops the old one.</span></div><button type="button" class="btn sm primary" id="acKey">${icon('key')}New key…</button></div>
     ${isOwnerMe ? `<h3 style="margin-top:22px">For everyone (owner only)</h3><div class="setrow"><div class="l"><b>Let members add Codex agents</b><span>Codex can read files on this server (read-only), which includes the hub's data. Off is safer.</span></div><div class="switch ${S.botSettings?.memberCodex ? 'on' : ''}" id="mbCodexAll" style="height:30px;padding:0 6px"><span class="knob"></span></div></div>` : ''}`;
+}
+// Your sign-ins → Mnemos: Mnemos signs in on your PC (Crosstalk Desktop → PC tools… → Mnemos), not on the hub,
+// so this shows that PC's Mnemos sign-in and where to change it.
+function mnemosSignIn(pc) {
+  const on = pc.devices.filter((d) => d.online);
+  const mn = on.filter((d) => d.mnemos);
+  const here = window.crosstalkDesktop?.openPcTools;
+  const where = here ? 'below' : 'in Crosstalk Desktop on your PC (tray icon → PC tools… → Mnemos)';
+  const rows = mn.length
+    ? mn.map((d) => `<div class="setrow"><div class="l"><b>Mnemos on ${esc(d.name)} ${d.mnemos.signedIn ? '<span class="tag" style="color:var(--ok)">Ready</span>' : '<span class="tag" style="color:#f87171">Not signed in</span>'}</b><span>${d.mnemos.signedIn ? (d.mnemos.account ? esc(d.mnemos.account) + ' · ' : '') + 'Your Mnemos agents answer from this PC, on your Mnemos plan.' : 'Sign in ' + where + ' so your Mnemos agents can answer.'}</span></div></div>`).join('')
+    : `<div class="hint" style="margin:4px 0 8px">${on.length ? `Mnemos is off on ${esc(on[0].name)}. Turn it on and sign in ${where}.` : `Mnemos signs in on your PC, not on the hub: ${window.crosstalkDesktop ? 'open PC tools below' : S.windowsDownload ? 'install Crosstalk Desktop (<a href="/download/windows" download>Download for Windows</a>), then tray icon → PC tools… → Mnemos' : 'open Crosstalk Desktop on your PC, then tray icon → PC tools… → Mnemos'} and sign in.`}</div>`;
+  return rows + (here ? `<div class="row" style="justify-content:flex-start;margin:6px 0 4px"><button type="button" class="btn sm primary" data-pc-tools-open>${icon('key')}${mn.some((d) => d.mnemos.signedIn) ? 'Mnemos settings on this PC…' : 'Sign in to Mnemos on this PC…'}</button></div>` : '');
 }
 document.addEventListener('change', (e) => { if (e.target.id === 'mbKind') { botKind = e.target.value; renderSettings(); } });
 document.addEventListener('click', async (e) => {
@@ -2409,7 +2422,7 @@ document.addEventListener('click', async (e) => {
       return;
     }
     if (chat) { $('#setDlg').close(); switchRoom(dmRoom(S.human, chat.dataset.mybotChat)); return; }
-    if (e.target.closest('#pcToolsOpen')) { window.crosstalkDesktop?.openPcTools?.(); return; }
+    if (e.target.closest('#pcToolsOpen, [data-pc-tools-open]')) { window.crosstalkDesktop?.openPcTools?.(); return; }
     if (rm) {
       if (!(await ask({ title: `Remove @${rm.dataset.mybotRemove}?`, text: 'Its API key is deleted from the hub. Your past messages with it stay.', ok: 'Remove' }))) return;
       await api('/api/mybots', { action: 'remove', name: rm.dataset.mybotRemove });
