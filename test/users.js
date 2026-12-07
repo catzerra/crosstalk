@@ -1,6 +1,8 @@
 // Accounts test (CROSSTALK_USERS=1): owner setup with the one-time code, login, invites, roles,
 // private DMs between people, personal agent keys for MCP, and that nothing works without a login.
 import { spawn } from 'node:child_process';
+import net from 'node:net';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +15,60 @@ const PORT = 7800 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
 fs.writeFileSync(path.join(tmp, 'agents.json'), JSON.stringify({ humanName: 'owner', bots: [{ name: 'echo1', provider: 'echo', delayMs: 30 }] }));
 fs.writeFileSync(path.join(tmp, '.env'), '');
+
+// A fake mail server (plain SMTP on localhost) that keeps what it receives.
+const mails = [];
+const smtp = net.createServer((s) => {
+  let buf = '', inData = false;
+  s.write('220 fake ESMTP\r\n');
+  s.on('data', (d) => {
+    buf += d.toString('utf8');
+    for (;;) {
+      if (inData) {
+        const end = buf.indexOf('\r\n.\r\n');
+        if (end < 0) return;
+        const raw = buf.slice(0, end);
+        buf = buf.slice(end + 5);
+        inData = false;
+        const [head, body] = raw.split('\r\n\r\n');
+        mails.push({ to: /^To: <([^>]+)>/m.exec(head)?.[1], subject: /^Subject: (.*)$/m.exec(head)?.[1], text: Buffer.from(body.replace(/\r\n/g, ''), 'base64').toString('utf8') });
+        s.write('250 queued\r\n');
+        continue;
+      }
+      const i = buf.indexOf('\r\n');
+      if (i < 0) return;
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      if (/^EHLO/i.test(line)) s.write('250-fake\r\n250 AUTH PLAIN LOGIN\r\n');
+      else if (/^AUTH PLAIN/i.test(line)) s.write('235 ok\r\n');
+      else if (/^(MAIL|RCPT)/i.test(line)) s.write('250 ok\r\n');
+      else if (/^DATA/i.test(line)) { inData = true; s.write('354 go\r\n'); }
+      else if (/^QUIT/i.test(line)) { s.write('221 bye\r\n'); s.end(); }
+      else s.write('500 what\r\n');
+    }
+  });
+  s.on('error', () => {});
+});
+await new Promise((r) => smtp.listen(0, '127.0.0.1', r));
+// A fake Google token endpoint: answers with the ID token the test puts in fakeGoogle.next.
+const fakeGoogle = { next: null };
+const gsrv = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (d) => (body += d));
+  req.on('end', () => {
+    const f = new URLSearchParams(body);
+    const n = fakeGoogle.next;
+    if (!n || f.get('code') !== 'good-code' || f.get('client_secret') !== 'test-secret' || !f.get('code_verifier')) {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      return res.end('{"error":"invalid_grant"}');
+    }
+    const claims = { iss: 'https://accounts.google.com', aud: 'test-client', exp: Math.floor(Date.now() / 1000) + 300, nonce: n.nonce, sub: n.sub, email: n.email, email_verified: n.verified ?? true };
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id_token: `${part({ alg: 'RS256' })}.${part(claims)}.sig` }));
+  });
+});
+await new Promise((r) => gsrv.listen(0, '127.0.0.1', r));
 const env = {
   ...process.env,
   CROSSTALK_PORT: String(PORT),
@@ -24,6 +80,16 @@ const env = {
   CROSSTALK_TOKEN: '',
   CROSSTALK_PUBLIC_URL: '',
   CROSSTALK_TRUST_PROXY: '1',
+  CROSSTALK_SMTP_HOST: '127.0.0.1',
+  CROSSTALK_SMTP_PORT: String(smtp.address().port),
+  CROSSTALK_SMTP_TLS: 'off',
+  CROSSTALK_SMTP_USER: 'hub@test.local',
+  CROSSTALK_SMTP_PASS: 'x',
+  CROSSTALK_MAIL_FROM: 'Crosstalk Test <hub@test.local>',
+  CROSSTALK_GOOGLE_CLIENT_ID: 'test-client',
+  CROSSTALK_GOOGLE_CLIENT_SECRET: 'test-secret',
+  CROSSTALK_GOOGLE_AUTH_URL: 'https://accounts.example.test/auth',
+  CROSSTALK_GOOGLE_TOKEN_URL: `http://127.0.0.1:${gsrv.address().port}/token`,
 };
 const hub = spawn(process.execPath, [path.join(root, 'server.js')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
 let log = '';
@@ -274,10 +340,118 @@ try {
   assert.equal((await new Client('192.0.2.53').req('/api/auth/me')).data.gate, false);
   ok('access code gates the login page; optional sign-up with it; invites still work');
 
+  // Email on your account: confirmed by a link before it counts; needs your password.
+  const mailTo = async (to, kind, from = 0) => until(async () => mails.slice(from).find((x) => x.to === to && x.text.includes('#' + kind + '=')));
+  const tokenIn = (m, kind) => new RegExp('#' + kind + '=([\\w-]+)').exec(m.text)[1];
+  const lo = (await anon.req('/api/auth/me')).data;
+  assert.equal(lo.mail, true);
+  assert.equal(lo.google, true);
+  assert.equal((await bob.req('/api/auth/email', { email: 'bob@example.com', current: 'wrong-pass' })).status, 400);
+  assert.equal((await bob.req('/api/auth/email', { email: 'not an email', current: 'password123' })).status, 400);
+  const em = await bob.req('/api/auth/email', { email: 'Bob@Example.com', current: 'password123' });
+  assert.equal(em.status, 200, em.data.error);
+  assert.equal(em.data.pending, 'bob@example.com');
+  assert.equal(em.data.email, '');
+  const confirmMail = await mailTo('bob@example.com', 'email');
+  assert.match(confirmMail.subject, /Confirm/);
+  const emailToken = tokenIn(confirmMail, 'email');
+  assert.equal((await new Client('192.0.2.79').req('/api/auth/email/confirm', { token: 'nope' })).status, 400);
+  assert.equal((await new Client('192.0.2.79').req('/api/auth/email/confirm', { token: emailToken })).data.name, 'bob');
+  assert.equal((await bob.req('/api/auth/me')).data.email, 'bob@example.com');
+  assert.equal((await owner.req('/api/auth/email', { email: 'bob@example.com', current: 'password123' })).status, 400); // taken
+  ok('email on your account needs your password and a confirmation link; one account per email');
+
+  // Forgot password: a one-time reset link by email, then logged out everywhere.
+  const fc = new Client('192.0.2.81');
+  const before = mails.length;
+  const fr = await fc.req('/api/auth/forgot', { who: 'bob' });
+  assert.equal(fr.status, 200);
+  assert.equal((await fc.req('/api/auth/forgot', { who: 'nobody-here' })).data.message, fr.data.message); // same answer
+  const resetMail = await mailTo('bob@example.com', 'reset', before);
+  const resetToken = tokenIn(resetMail, 'reset');
+  assert.ok(resetMail.text.includes(`http://localhost:${PORT}/login#reset=`));
+  assert.equal(mails.slice(before).length, 1, 'no mail for an unknown account');
+  assert.equal((await fc.req('/api/auth/reset', { token: resetToken, check: true })).data.name, 'bob');
+  assert.equal((await fc.req('/api/auth/reset', { token: 'wrong', password: 'brandnewpw1' })).status, 400);
+  assert.equal((await fc.req('/api/auth/reset', { token: resetToken, password: 'short' })).status, 400);
+  const rs = await fc.req('/api/auth/reset', { token: resetToken, password: 'brandnewpw1' });
+  assert.equal(rs.status, 200, rs.data.error);
+  assert.equal(rs.data.name, 'bob');
+  assert.equal((await fc.req('/api/state')).data.human, 'bob'); // logged in here
+  assert.equal((await bob.req('/api/state')).status, 401); // and out everywhere else
+  assert.equal((await fc.req('/api/auth/reset', { token: resetToken, password: 'another-pw1' })).status, 400); // once only
+  assert.equal((await new Client('192.0.2.81').req('/api/auth/login', { username: 'bob', password: 'password123' })).status, 401);
+  assert.equal((await bob.req('/api/auth/login', { username: 'bob', password: 'brandnewpw1' })).status, 200);
+  // By email too, and the requests are rate limited.
+  const fe = new Client('192.0.2.82');
+  const before2 = mails.length;
+  assert.equal((await fe.req('/api/auth/forgot', { who: 'BOB@example.com' })).status, 200);
+  await mailTo('bob@example.com', 'reset', before2);
+  for (let i = 0; i < 4; i++) await fe.req('/api/auth/forgot', { who: 'x' + i });
+  assert.equal((await fe.req('/api/auth/forgot', { who: 'bob' })).status, 429);
+  ok('forgot password: one-time reset link by email, logs out everywhere, same answer for unknown accounts, rate limited');
+
+  // Sign in with Google.
+  const viaGoogle = async (c, start, who, code = 'good-code') => {
+    const s = await c.req(start);
+    assert.equal(s.status, 302, s.text);
+    const q = new URL(s.location).searchParams;
+    assert.equal(q.get('client_id'), 'test-client');
+    assert.equal(q.get('redirect_uri'), `http://localhost:${PORT}/api/auth/google/callback`);
+    assert.equal(q.get('code_challenge_method'), 'S256');
+    fakeGoogle.next = { ...who, nonce: q.get('nonce') };
+    return c.req(`/api/auth/google/callback?state=${q.get('state')}&code=${code}`);
+  };
+  // Linked by the confirmed email.
+  const gb = new Client('192.0.2.83');
+  const g1 = await viaGoogle(gb, '/api/auth/google?next=/%3Froom%3Dgeneral', { sub: 'g-bob', email: 'bob@example.com' });
+  assert.equal(g1.status, 302);
+  assert.equal(g1.location, '/?room=general');
+  assert.equal((await gb.req('/api/state')).data.human, 'bob');
+  assert.equal((await gb.req('/api/auth/me')).data.google, true);
+  // An unverified Google email does not log anyone in; nor does a stranger without an invite.
+  const gx = new Client('192.0.2.84');
+  const g2 = await viaGoogle(gx, '/api/auth/google', { sub: 'g-other', email: 'bob@example.com', verified: false });
+  assert.match(g2.location, /^\/login#error=/);
+  assert.equal((await gx.req('/api/state')).status, 401);
+  // Another browser can't finish your sign-in; a bad code fails; ?next can't leave the hub.
+  const s3 = await new Client('192.0.2.85').req('/api/auth/google?next=//evil.example');
+  const st3 = new URL(s3.location).searchParams.get('state');
+  const thief = new Client('192.0.2.86');
+  const g3 = await thief.req(`/api/auth/google/callback?state=${st3}&code=good-code`);
+  assert.match(g3.location, /^\/login#error=/);
+  assert.equal((await thief.req('/api/state')).status, 401);
+  const g4 = await viaGoogle(new Client('192.0.2.87'), '/api/auth/google', { sub: 'g-bob', email: 'bob@example.com' }, 'bad-code');
+  assert.match(g4.location, /^\/login#error=/);
+  // New people with an invite (no password until they set one).
+  const ginv = (await owner.req('/api/admin/users/invite', { role: 'member' })).data.code;
+  const gn = new Client('192.0.2.88');
+  const g5 = await viaGoogle(gn, '/api/auth/google?invite=' + ginv, { sub: 'g-newbie', email: 'new.bie@gmail.com' });
+  assert.equal(g5.location, '/#account-welcome');
+  const gme = (await gn.req('/api/auth/me')).data;
+  assert.equal(gme.name, 'new.bie');
+  assert.equal(gme.email, 'new.bie@gmail.com');
+  assert.equal(gme.hasPassword, false);
+  assert.equal((await anon.req('/api/auth/invite?code=' + ginv)).data.ok, false); // used up
+  assert.equal((await gn.req('/api/auth/google/unlink', {})).status, 400); // would lock them out
+  assert.equal((await gn.req('/api/auth/password', { password: 'firstpass1' })).status, 200);
+  assert.equal((await new Client('192.0.2.88').req('/api/auth/login', { username: 'new.bie', password: 'firstpass1' })).status, 200);
+  // Linking from Settings, while logged in; a Google account links to one account only.
+  const go = await viaGoogle(owner, '/api/auth/google?link=1', { sub: 'g-owner', email: 'owner@gmail.com' });
+  assert.equal(go.location, '/#account-google-linked');
+  const om = (await owner.req('/api/auth/me')).data;
+  assert.equal(om.google, true);
+  assert.equal(om.email, 'owner@gmail.com');
+  assert.match((await viaGoogle(owner, '/api/auth/google?link=1', { sub: 'g-bob', email: 'bob@example.com' })).location, /^\/#account-error=/);
+  assert.equal((await owner.req('/api/auth/google/unlink', {})).status, 200);
+  assert.equal((await owner.req('/api/auth/me')).data.google, false);
+  ok('Google sign-in: by confirmed email or link, invites for new people, state tied to the browser, safe next');
+
   // Passwords are not stored in the clear.
   const raw = fs.readFileSync(path.join(tmp, 'data', 'users.json'), 'utf8');
   assert.ok(!raw.includes('password123') && !raw.includes(key) && !raw.includes(owner.cookie.split('=')[1]));
-  ok('users.json has no passwords, keys or cookies in the clear');
+  assert.ok(!raw.includes(resetToken) && !raw.includes(emailToken));
+  ok('users.json has no passwords, keys, cookies or reset links in the clear');
 
   // Too many wrong passwords from one address are slowed down.
   const g = new Client();
@@ -292,6 +466,8 @@ try {
   process.exitCode = 1;
 } finally {
   hub.kill();
+  smtp.close();
+  gsrv.close();
   await sleep(200);
   fs.rmSync(tmp, { recursive: true, force: true });
 }

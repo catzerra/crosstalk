@@ -2626,13 +2626,72 @@ function accountBlock() {
   return `<h3 style="margin-top:22px">Account</h3>
     <div class="hint" style="margin-bottom:10px">You are logged in to <b>${esc(location.host)}</b> as <b>@${esc(S.human)}</b>${S.role === 'admin' ? ' (admin)' : ''}.</div>
     <div class="setrow"><div class="l"><b>Password</b><span>At least 8 characters. Changing it logs out your other devices.</span></div><button type="button" class="btn sm" id="acPass">${icon('shield')}Change password…</button></div>
+    <div id="acMore">${acctRows()}</div>
     <div class="setrow"><div class="l"><b>Agent key</b><span>Lets your own agents (Claude Code, Codex, Mnemos, …) join this hub as you; the key window shows the setup for each. Shown once; making a new one stops the old one.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acKeyDrop">Turn off</button><button type="button" class="btn sm primary" id="acKey">New key…</button></div></div>
     <div class="hint" style="margin:-4px 0 10px">MCP address: <code>${esc(url)}</code> with the header <code>Authorization: Bearer &lt;your key&gt;</code></div>
     <div class="setrow"><div class="l"><b>Desktop / phone app</b><span>Install this hub as an app with its own window and icon. Share the hub's address with people you invite: they can install it the same way.</span></div><div class="row" style="gap:8px">${S.windowsDownload ? `<a class="btn sm" href="/download/windows" download>${icon('down')}Download for Windows</a>` : ''}<button type="button" class="btn sm primary" id="getApp2">${icon('down')}Get the app</button></div></div>
     <div class="setrow"><div class="l"><b>Log out</b><span>"Everywhere" also logs out your other devices.</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm" id="acOutAll">Everywhere</button><button type="button" class="btn sm" id="acOut">${icon('left')}Log out</button></div></div>`;
 }
+// Email (for password resets) and Google sign-in, from /api/auth/me; filled in once it arrives.
+let acct = null;
+function acctRows() {
+  if (!acct) { loadAcct(); return ''; }
+  const a = acct;
+  const mailWhy = a.mail ? '' : ' <i>This hub can\'t send email yet (an admin sets it up in .env).</i>';
+  const email = `<div class="setrow"><div class="l"><b>Email</b><span>${a.email ? `<b>${esc(a.email)}</b>. ` : 'None yet. '}${a.pending ? `Waiting for you to open the link sent to <b>${esc(a.pending)}</b>. ` : ''}Used for "Forgot password?" and to sign in with the Google account of the same address. Only you and the hub's admins see it.${mailWhy}</span></div><div class="row" style="gap:8px">${a.email || a.pending ? '<button type="button" class="btn sm" id="acEmailDrop">Remove</button>' : ''}${a.mail ? `<button type="button" class="btn sm primary" id="acEmail">${a.email ? 'Change…' : 'Add email…'}</button>` : ''}</div></div>`;
+  const google = a.googleReady || a.google ? `<div class="setrow"><div class="l"><b>Google</b><span>${a.google ? `Linked${a.googleEmail ? ` (<b>${esc(a.googleEmail)}</b>)` : ''}: "Sign in with Google" logs you in.${a.hasPassword ? '' : ' Your account has no password yet: set one with Change password to unlink.'}` : 'Link your Google account to log in with "Sign in with Google".'}</span></div><div class="row" style="gap:8px">${a.google ? `<button type="button" class="btn sm" id="acGoogleDrop"${a.hasPassword ? '' : ' disabled'}>Unlink</button>` : `<button type="button" class="btn sm primary" id="acGoogle">Link Google…</button>`}</div></div>` : '';
+  return email + google;
+}
+async function loadAcct() {
+  if (loadAcct.busy) return;
+  loadAcct.busy = true;
+  try {
+    const r = await fetch('/api/auth/me', { headers: AUTH });
+    if (r.ok) acct = await r.json();
+  } catch {}
+  loadAcct.busy = false;
+  const el = document.getElementById('acMore');
+  if (el && acct) el.innerHTML = acctRows();
+}
+// Coming back from Google or an email link: say how it went.
+(() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const msg = h.has('account-google-linked') ? ['Google account linked: you can sign in with Google now', 'ok']
+    : h.has('account-email-confirmed') ? ['Email confirmed', 'ok']
+    : h.has('account-welcome') ? ['Welcome! Your username is picked from your Google account; change it in Settings → Profile', 'ok']
+    : h.get('account-error') ? [h.get('account-error'), 'bad'] : null;
+  if (!msg) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  setTimeout(() => toast(msg[0], msg[1]), 800);
+})();
 async function accountAction(id) {
   try {
+    if (id === 'acEmail') {
+      const pw = acct?.hasPassword;
+      const v = await ask({ title: acct?.email ? 'Change your email' : 'Add your email', text: 'We send a link to this address; it counts once you open it.', fields: [{ label: 'Email', value: acct?.pending || acct?.email || '', placeholder: 'you@example.com' }, ...(pw ? [{ label: 'Your password', type: 'password' }] : [])], ok: 'Send link' });
+      if (!v) return;
+      acct = { ...acct, ...(await api('/api/auth/email', { email: v[0].trim(), current: v[1] })) };
+      toast(`Link sent to ${acct.pending}. Open it to confirm.`, 'ok');
+      loadAcct();
+      return;
+    } else if (id === 'acEmailDrop') {
+      const pw = acct?.hasPassword;
+      const v = await ask({ title: 'Remove your email?', text: 'Then "Forgot password?" can\'t help you; only an admin can reset your password.', fields: pw ? [{ label: 'Your password', type: 'password' }] : [], ok: 'Remove', danger: true });
+      if (!v) return;
+      await api('/api/auth/email', { drop: true, current: v[0] });
+      acct = null;
+      loadAcct();
+      return toast('Email removed', 'ok');
+    } else if (id === 'acGoogle') {
+      location.href = '/api/auth/google?link=1';
+      return;
+    } else if (id === 'acGoogleDrop') {
+      if (!(await ask({ title: 'Unlink Google?', text: '"Sign in with Google" stops logging you in to this account.', ok: 'Unlink' }))) return;
+      await api('/api/auth/google/unlink', {});
+      acct = null;
+      loadAcct();
+      return toast('Google unlinked', 'ok');
+    }
     if (id === 'acOut' || id === 'acOutAll') {
       await fetch(id === 'acOut' ? '/api/auth/logout' : '/api/auth/logout-all', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       location.href = '/login';
@@ -2667,7 +2726,7 @@ async function accountAction(id) {
     }
   } catch (err) { showError(err); }
 }
-document.addEventListener('click', (e) => { const b = e.target.closest('#acPass, #acKey, #acKeyDrop, #acOut, #acOutAll'); if (b) accountAction(b.id); });
+document.addEventListener('click', (e) => { const b = e.target.closest('#acPass, #acKey, #acKeyDrop, #acOut, #acOutAll, #acEmail, #acEmailDrop, #acGoogle, #acGoogleDrop'); if (b) accountAction(b.id); });
 function profileTab() {
   const people = S.users && S.role !== 'admin' ? [S.human, ...S.agents.filter((a) => a.mine).map((a) => a.name)] : [S.human, ...S.agents.filter((a) => a.name !== S.human && a.kind !== 'human').map((a) => a.name)];
   if (!people.includes(profTarget)) profTarget = S.human;

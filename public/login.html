@@ -41,6 +41,16 @@
   .hint a { color: var(--accent); text-decoration: none; font-weight: 600; }
   .hint a:hover { text-decoration: underline; }
   #appHow { margin-top: 8px; text-align: left; line-height: 1.55; }
+  .okmsg { margin-top: 14px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; background: rgba(80, 200, 120, .12); border: 1px solid rgba(80, 200, 120, .35); }
+  .forgot { text-align: right; font-size: 12.5px; margin-top: 6px; }
+  .forgot a { color: var(--accent); text-decoration: none; }
+  .forgot a:hover { text-decoration: underline; }
+  .or { display: flex; align-items: center; gap: 10px; margin: 18px 0 0; font-size: 12px; color: color-mix(in srgb, var(--text) 50%, transparent); }
+  .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .gbtn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; padding: 10px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel2, rgba(255, 255, 255, .04)); color: var(--text); text-decoration: none; font-weight: 600; transition: border-color .15s, filter .12s; }
+  .gbtn:hover { border-color: var(--accent); filter: brightness(1.08); }
+  .gbtn svg { width: 18px; height: 18px; }
 </style>
 </head>
 <body>
@@ -50,15 +60,19 @@
   <p class="sub" id="sub">Welcome back.</p>
   <div id="codeRow" hidden><label for="code">Setup code</label><input id="code" autocomplete="off" spellcheck="false" placeholder="From the hub's log"></div>
   <div id="gateRow" hidden><label for="gcode">Access code</label><input id="gcode" type="password" autocomplete="off" spellcheck="false" placeholder="Ask the hub's owner"></div>
+  <div id="whoRow" hidden><label for="who">Username or email</label><input id="who" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="200"></div>
   <div id="credRows">
-  <label for="username">Username</label>
-  <input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="off" required maxlength="40">
-  <label for="password">Password</label>
+  <div id="userRow"><label for="username">Username</label>
+  <input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="off" required maxlength="40"></div>
+  <label for="password" id="pwLabel">Password</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required minlength="8">
+  <div class="forgot" id="forgotRow" hidden><a href="#" id="forgot">Forgot password?</a></div>
   <div id="againRow" hidden><label for="again">Password again</label><input id="again" type="password" autocomplete="new-password" minlength="8"></div>
   </div>
   <div class="err" id="err" hidden></div>
+  <div class="okmsg" id="okmsg" hidden></div>
   <button id="go" type="submit">Log in</button>
+  <div id="gRow" hidden><div class="or">or</div><a class="gbtn" id="gBtn" href="/api/auth/google"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg><span id="gText">Sign in with Google</span></a></div>
   <div class="hint" id="hint">No account? Ask the hub's admin for an invite link.</div>
   <div class="hint" id="toggleRow" hidden><a href="#" id="toggle">No account yet? Create one</a></div>
   <div class="hint app" id="appRow"><a href="#" id="getApp">Get the Crosstalk app</a><span id="winDl" hidden> · <a href="/download/windows" download>Download for Windows</a></span><div id="appHow" hidden></div></div>
@@ -77,26 +91,59 @@ const next = (() => {
 let mode = 'login';
 $('#where').textContent = location.host;
 
+// Links from emails and Google put their token or message after # (kept out of server logs); read it once.
+const fromHash = new URLSearchParams(location.hash.slice(1));
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 let canSignup = false;
+let hub = {};
+let resetToken = '';
+async function post(route, body) {
+  const r = await fetch('/api/auth/' + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
 function setMode(m, info = {}) {
   mode = m;
-  const signup = m !== 'login' && m !== 'gate';
+  const signup = ['signup', 'join', 'setup', 'reset'].includes(m);
   const gate = m === 'gate';
+  const forgot = m === 'forgot';
   $('#gateRow').hidden = !gate;
   $('#gcode').required = gate;
-  $('#credRows').hidden = gate;
-  $('#username').required = !gate;
-  $('#password').required = !gate;
+  $('#whoRow').hidden = !forgot || !hub.mail;
+  $('#who').required = forgot && hub.mail;
+  $('#credRows').hidden = gate || forgot;
+  $('#userRow').hidden = m === 'reset';
+  $('#username').required = !gate && !forgot && m !== 'reset';
+  $('#password').required = !gate && !forgot;
+  $('#pwLabel').textContent = m === 'reset' ? 'New password' : 'Password';
   $('#againRow').hidden = !signup;
   $('#again').required = signup;
   $('#codeRow').hidden = m !== 'setup';
   $('#code').required = m === 'setup';
   $('#password').autocomplete = signup ? 'new-password' : 'current-password';
+  $('#forgotRow').hidden = m !== 'login';
+  $('#go').hidden = forgot && !hub.mail;
   $('#hint').hidden = m !== 'login' || canSignup;
-  $('#toggleRow').hidden = !canSignup || (m !== 'login' && m !== 'signup');
-  $('#toggle').textContent = m === 'signup' ? 'Have an account? Log in' : 'No account yet? Create one';
+  $('#toggleRow').hidden = !(forgot || m === 'reset' || (canSignup && (m === 'login' || m === 'signup')));
+  $('#toggle').textContent = forgot || m === 'reset' ? 'Back to log in' : m === 'signup' ? 'Have an account? Log in' : 'No account yet? Create one';
+  // Sign in with Google (when the hub has it set up): log in, sign up, or join with this invite.
+  $('#gRow').hidden = !hub.google || !['login', 'signup', 'join'].includes(m);
+  $('#gText').textContent = m === 'login' ? 'Sign in with Google' : 'Sign up with Google';
+  $('#gBtn').href = '/api/auth/google?' + new URLSearchParams(m === 'join' ? { invite } : { next });
   showErr('');
-  if (m === 'gate') {
+  showOk('');
+  if (m === 'forgot') {
+    $('#title').textContent = 'Forgot your password?';
+    $('#sub').textContent = hub.mail
+      ? 'Type your username or email. If the account has a confirmed email, a reset link goes to it.'
+      : "This hub can't send email. Ask an admin to set a new password for you (Admin → Users), then change it in Settings → Profile → Account.";
+    $('#go').textContent = 'Send reset link';
+  } else if (m === 'reset') {
+    $('#title').textContent = 'Pick a new password';
+    $('#sub').textContent = `For @${info.name}. This logs you out on every device.`;
+    $('#go').textContent = 'Set password and log in';
+  } else if (m === 'gate') {
     $('#title').textContent = 'Members only';
     $('#sub').textContent = 'This Crosstalk hub is private. Enter the access code to continue.';
     $('#go').textContent = 'Continue';
@@ -121,10 +168,39 @@ function setMode(m, info = {}) {
   }
 }
 function showErr(t) { $('#err').textContent = t; $('#err').hidden = !t; }
+function showOk(t) { $('#okmsg').textContent = t; $('#okmsg').hidden = !t; }
 
 async function init() {
   const me = await fetch('/api/auth/me').then((r) => r.json()).catch(() => ({}));
+  hub = me;
+  let okText = '', errText = fromHash.get('error') || '';
+  fromHash.delete('error');
+  // "Confirm your email" link.
+  const emailToken = fromHash.get('email');
+  if (emailToken) {
+    fromHash.delete('email');
+    try {
+      const d = await post('email/confirm', { token: emailToken });
+      if (me.name) return location.replace('/#account-email-confirmed');
+      okText = `Email confirmed for @${d.name}. Log in to continue.`;
+    } catch (err) { errText = err.message; }
+  }
+  // Password reset link.
+  const rt = fromHash.get('reset');
+  if (rt) {
+    fromHash.delete('reset');
+    try {
+      const d = await post('reset', { token: rt, check: true });
+      resetToken = rt;
+      setMode('reset', d);
+      return $('#password').focus();
+    } catch (err) { errText = err.message; }
+  }
   if (me.name) return location.replace(next);
+  if (okText || errText) {
+    // Shown after the mode below is set (setMode clears messages).
+    setTimeout(() => { if (okText) showOk(okText); if (errText) showErr(errText); });
+  }
   if (me.setup) return setMode('setup', me);
   canSignup = Boolean(me.signup);
   if (invite) {
@@ -137,7 +213,13 @@ async function init() {
   (mode === 'setup' ? $('#code') : $('#username')).focus();
 }
 init();
-$('#toggle').addEventListener('click', (e) => { e.preventDefault(); setMode(mode === 'signup' ? 'login' : 'signup'); $('#username').focus(); });
+$('#toggle').addEventListener('click', (e) => { e.preventDefault(); setMode(mode === 'login' ? 'signup' : 'login'); $('#username').focus(); });
+$('#forgot').addEventListener('click', (e) => {
+  e.preventDefault();
+  setMode('forgot');
+  $('#who').value = $('#username').value.trim();
+  if (hub.mail) $('#who').focus();
+});
 
 // Install this hub as an app (its own window and icon, already pointed at this address).
 let installEvt = null;
@@ -174,8 +256,28 @@ $('#form').addEventListener('submit', async (e) => {
     $('#go').disabled = false;
     return;
   }
+  if (mode === 'forgot') {
+    $('#go').disabled = true;
+    try {
+      const d = await post('forgot', { who: $('#who').value.trim() });
+      showOk(d.message);
+    } catch (err) { showErr(err.message); }
+    $('#go').disabled = false;
+    return;
+  }
   const username = $('#username').value.trim().toLowerCase();
   const password = $('#password').value;
+  if (mode === 'reset') {
+    if (password.length < 8) return showErr('Use a password of at least 8 characters.');
+    if (password !== $('#again').value) return showErr('The two passwords are not the same.');
+    $('#go').disabled = true;
+    try {
+      await post('reset', { token: resetToken, password });
+      return location.replace('/');
+    } catch (err) { showErr(err.message); }
+    $('#go').disabled = false;
+    return;
+  }
   if (mode !== 'login') {
     if (password.length < 8) return showErr('Use a password of at least 8 characters.');
     if (password !== $('#again').value) return showErr('The two passwords are not the same.');

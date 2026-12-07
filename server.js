@@ -21,6 +21,8 @@ import { Users } from './lib/users.js';
 import { UserBots, KINDS as BOT_KINDS } from './lib/userbots.js';
 import { SignIns } from './lib/signin.js';
 import { PcLink } from './lib/pclink.js';
+import { Mailer, cleanEmail } from './lib/mailer.js';
+import { Google } from './lib/google.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
@@ -94,6 +96,9 @@ config.humanName = HUMAN;
 const store = new Store(DATA);
 const human = store.touchAgent(HUMAN, { kind: 'human', description: 'The person running this hub (web UI)' });
 const users = USERS_MODE ? new Users(DATA) : null;
+// Email (password reset, confirming an address) and "Sign in with Google": both off until set in .env.
+const mailer = new Mailer();
+const google = new Google();
 if (users) for (const n of users.names()) if (n !== HUMAN) store.touchAgent(n, { kind: 'human', description: 'A person on this hub' });
 // People, including the names of removed or renamed accounts (their DMs stay private).
 const isPerson = (n) => n === HUMAN || Boolean(users?.has(n) || users?.isRetired(n));
@@ -442,6 +447,55 @@ const GATE_COOKIE = SECURE_COOKIE ? '__Host-ct_gate' : 'ct_gate';
 function gateCookie(token, maxAge) {
   return `${GATE_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`;
 }
+// Ties a Google sign-in to the browser that started it (no one can finish theirs in your browser).
+const GSTATE_COOKIE = SECURE_COOKIE ? '__Host-ct_gstate' : 'ct_gstate';
+function gstateCookie(state, maxAge) {
+  return `${GSTATE_COOKIE}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`;
+}
+// Links in emails and Google's redirect use CROSSTALK_PUBLIC_URL (never the request's Host header, which a
+// client can fake), or this PC's own address for a hub that listens only on localhost.
+const linkBase = () => PUBLIC_URL || (LOOPBACK ? `http://localhost:${PORT}` : '');
+const mailOn = () => Boolean(USERS_MODE && mailer.ready && linkBase());
+const googleOn = () => Boolean(USERS_MODE && google.ready && linkBase());
+const hubHost = () => {
+  try {
+    return new URL(linkBase()).host;
+  } catch {
+    return 'Crosstalk';
+  }
+};
+// Email sending limits: [key, max, window ms]; counts only when every key still has room.
+const sendTries = new Map();
+function sendAllowed(...keys) {
+  const now = Date.now();
+  if (sendTries.size > 20_000) for (const [k, f] of sendTries) if (now - f.t > 3_600_000) sendTries.delete(k);
+  for (const [k, max, ms] of keys) {
+    const f = sendTries.get(k);
+    if (f && now - f.t > ms) sendTries.delete(k);
+    if ((sendTries.get(k)?.n ?? 0) >= max) return false;
+  }
+  for (const [k] of keys) {
+    const f = sendTries.get(k) ?? { n: 0, t: now };
+    f.n += 1;
+    sendTries.set(k, f);
+  }
+  return true;
+}
+// Only a path on this hub, never the login page itself or another site.
+const safeNext = (raw) => {
+  const s = String(raw ?? '/');
+  return /^\/(?![/\\])\S*$/.test(s) && !/^\/(login|join)\b/.test(s) && s.length < 500 ? s : '/';
+};
+// A free username for a new Google account, from the email or the name on it.
+function nameForGoogle(g) {
+  const base = (cleanName(g.email.split('@')[0] || g.name) || 'user').slice(0, 24).replace(/[-.]+$/, '');
+  const stem = base.length >= 3 ? base : (base + '-user').replace(/^-/, '');
+  for (let i = 1; i < 200; i++) {
+    const n = i === 1 ? stem : `${stem}${i}`;
+    if (!nameFree(n)) return n;
+  }
+  throw new Error('Could not find a free username');
+}
 // Names people cannot take: bots, the hub, agents already here.
 function nameFree(n) {
   if (!n) return 'Pick a username';
@@ -463,13 +517,103 @@ async function handleAuth(req, res, url) {
     if (!me) {
       const acc = users.accessInfo();
       const gate = users.count() > 0 && acc.on && !users.gateOk(cookieOf(req, GATE_COOKIE));
-      return send(res, 401, { error: 'Please log in', login: true, ...(users.count() === 0 ? { setup: true, owner: HUMAN } : {}), gate, signup: Boolean(acc.signup && !gate) });
+      return send(res, 401, { error: 'Please log in', login: true, ...(users.count() === 0 ? { setup: true, owner: HUMAN } : {}), gate, signup: Boolean(acc.signup && !gate), mail: mailOn(), google: googleOn() });
     }
-    return send(res, 200, { users: true, name: me.name, role: me.role, via: me.via, hasKey: Boolean(users.get(me.name)?.keyHash) });
+    return send(res, 200, { users: true, name: me.name, role: me.role, via: me.via, hasKey: Boolean(users.get(me.name)?.keyHash), ...users.emailInfo(me.name), mail: mailOn(), googleReady: googleOn() });
   }
   if (req.method === 'GET' && p === 'invite') {
     const i = users.checkInvite(url.searchParams.get('code'));
     return send(res, 200, { ok: Boolean(i), by: i?.by ?? null });
+  }
+  const ip = clientIp(req);
+  const gatePassed = () => users.count() === 0 || users.gateOk(cookieOf(req, GATE_COOKIE));
+  const redirect = (location, cookies = []) => {
+    res.writeHead(302, { location, 'cache-control': 'no-store', 'set-cookie': [gstateCookie('', 0), ...cookies] });
+    return res.end();
+  };
+  // Sign in with Google: ?next=/path, ?invite=code (join with an invite), ?link=1 (link it to the account you're logged in to).
+  if (req.method === 'GET' && p === 'google') {
+    if (!googleOn()) return redirect('/login#error=' + encodeURIComponent('Google sign-in is not set up on this hub'));
+    const link = url.searchParams.get('link') === '1';
+    const me = link ? whoIs(req, url) : null;
+    if (link && me?.via !== 'session') return redirect('/login');
+    if (!loginAllowed(ip)) return redirect('/login#error=' + encodeURIComponent('Too many tries. Wait 15 minutes.'));
+    let go;
+    try {
+      go = google.start(linkBase() + '/api/auth/google/callback', { link: me?.name ?? '', invite: String(url.searchParams.get('invite') ?? '').slice(0, 100), next: safeNext(url.searchParams.get('next')) });
+    } catch (e) {
+      return redirect('/login#error=' + encodeURIComponent(e.message));
+    }
+    res.writeHead(302, { location: go.url, 'cache-control': 'no-store', 'set-cookie': gstateCookie(go.state, 600) });
+    return res.end();
+  }
+  if (req.method === 'GET' && p === 'google/callback') {
+    const state = String(url.searchParams.get('state') ?? '');
+    const fail = (msg, linking = false) => redirect((linking ? '/#account-error=' : '/login#error=') + encodeURIComponent(msg));
+    if (!state || state !== cookieOf(req, GSTATE_COOKIE)) {
+      google.flows.delete(state);
+      return fail('That Google sign-in was not started in this browser. Try again.');
+    }
+    if (url.searchParams.get('error')) {
+      google.flows.delete(state);
+      return fail('Google sign-in was cancelled');
+    }
+    let g;
+    try {
+      g = await google.finish(state, url.searchParams.get('code'));
+    } catch (e) {
+      return fail(e.message);
+    }
+    const f = g.flow;
+    const startAt = (name, where) => {
+      const { token, maxAge } = users.newSession(name);
+      users.touch(name, false, ip);
+      return redirect(where, [sessionCookie(token, maxAge)]);
+    };
+    if (f.link) {
+      const me = whoIs(req, url);
+      if (me?.name !== f.link) return fail('Log in again, then link Google from Settings → Profile → Account', true);
+      try {
+        users.linkGoogle(me.name, g);
+      } catch (e) {
+        return fail(e.message, true);
+      }
+      return redirect('/#account-google-linked');
+    }
+    // A linked Google account, or an account whose confirmed email is this verified Google email.
+    let name = users.byGoogle(g.sub);
+    if (!name && g.emailVerified && g.email && users.byEmail(g.email)) {
+      name = users.byEmail(g.email);
+      try {
+        users.linkGoogle(name, g);
+      } catch (e) {
+        return fail(e.message);
+      }
+    }
+    if (name) {
+      if (!gatePassed() && !f.invite) return fail('Enter the access code first');
+      return startAt(name, f.next || '/');
+    }
+    // Someone new: only with an invite, or when sign-up with the access code is on and they passed it.
+    let inv = null;
+    if (f.invite) {
+      try {
+        inv = users.takeInvite(f.invite);
+      } catch (e) {
+        return fail(e.message);
+      }
+    } else if (!users.accessInfo().signup || !gatePassed()) {
+      return fail('No account here uses that Google account. Join with an invite link, or log in and link Google in Settings → Profile → Account.');
+    }
+    let n;
+    try {
+      n = await users.createGoogle({ username: nameForGoogle(g), role: inv?.role ?? 'member', sub: g.sub, email: g.email, emailVerified: g.emailVerified });
+    } catch (e) {
+      if (inv) users.returnInvite(inv);
+      return fail(e.message);
+    }
+    store.touchAgent(n, { kind: 'human', description: 'A person on this hub' });
+    return startAt(n, '/#account-welcome');
   }
   if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
   let body;
@@ -478,16 +622,56 @@ async function handleAuth(req, res, url) {
   } catch {
     throw httpError(400, 'Body must be JSON');
   }
-  const ip = clientIp(req);
   const start = (name) => {
     const { token, maxAge } = users.newSession(name);
     users.touch(name, false, ip);
     return send(res, 200, { ok: true, name, role: users.get(name).role }, { 'set-cookie': sessionCookie(token, maxAge) });
   };
-  // An exclusive hub (access code set): the login page needs the code first. A valid invite link or the
-  // first-start setup counts as passing.
-  const gatePassed = () => users.count() === 0 || users.gateOk(cookieOf(req, GATE_COOKIE));
+  // An exclusive hub (access code set): the login page needs the code first (gatePassed, above). A valid
+  // invite link, the first-start setup or a reset link from your email counts as passing.
   switch (p) {
+    case 'forgot': {
+      // A reset link by email. The answer is the same whether or not the account exists or has an email.
+      if (!gatePassed()) throw httpError(403, 'Enter the access code first');
+      if (!mailOn()) throw httpError(400, "This hub can't send email, so ask an admin to set a new password for you (Admin → Users).");
+      if (!sendAllowed(['f:' + ipKey(ip), 5, 15 * 60_000])) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      const who = String(body.who ?? '').trim().toLowerCase().slice(0, 200);
+      const name = who.includes('@') ? users.byEmail(who) : users.has(cleanName(who)) ? cleanName(who) : null;
+      if (name && users.get(name).email && sendAllowed(['fu:' + name, 3, 3_600_000])) {
+        const token = users.newReset(name);
+        const text = `Hi @${name},\n\nSomeone (hopefully you) asked to reset the password of @${name} on ${hubHost()}.\nOpen this link within 30 minutes to pick a new one:\n\n${linkBase()}/login#reset=${token}\n\nThis logs you out on every device. If it wasn't you, ignore this email: your password stays the same.\n`;
+        // Not awaited: a slow mail server must not tell anyone which accounts exist.
+        mailer.send({ to: users.get(name).email, subject: 'Reset your Crosstalk password', text }).catch((e) => console.warn(`[mail] reset email for @${name} failed: ${e.message}`));
+      }
+      return send(res, 200, { ok: true, message: 'If that account has a confirmed email, a reset link is on its way. It works for 30 minutes.' });
+    }
+    case 'reset': {
+      // { token, check: true } → which account; { token, password } → set it, log out everywhere, log in here.
+      if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      const name = users.checkReset(String(body.token ?? ''));
+      if (!name) {
+        loginFailed(ip);
+        throw httpError(400, 'That reset link is not valid any more. Ask for a new one.');
+      }
+      if (body.check) return send(res, 200, { ok: true, name });
+      try {
+        await users.useReset(String(body.token), body.password);
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      for (const [k] of failKeys(ip, name)) loginFails.delete(k);
+      return start(name);
+    }
+    case 'email/confirm': {
+      // The link from "confirm your email" (works on any device, logged in or not).
+      if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      try {
+        return send(res, 200, { ok: true, name: users.confirmEmail(String(body.token ?? '')) });
+      } catch (e) {
+        loginFailed(ip);
+        throw httpError(400, e.message);
+      }
+    }
     case 'gate': {
       if (!loginAllowed(ip)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
       if (!users.checkAccess(body.code)) {
@@ -565,7 +749,8 @@ async function handleAuth(req, res, url) {
   switch (p) {
     case 'password': {
       if (!loginAllowed(clientIp(req), me.name)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
-      if (!(await users.verify(me.name, body.current))) {
+      // An account made with Google has no password yet: it can set its first one without.
+      if (users.hasPassword(me.name) && !(await users.verify(me.name, body.current))) {
         loginFailed(clientIp(req), me.name);
         throw httpError(400, 'Your current password is wrong');
       }
@@ -587,6 +772,46 @@ async function handleAuth(req, res, url) {
     case 'logout-all': {
       users.endSessions(me.name);
       return send(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+    }
+    case 'email': {
+      // { email, current } sends a confirmation link to the new address; { drop: true, current } removes it.
+      // Needs your password (when you have one): the email can reset it.
+      if (me.via !== 'session') throw httpError(403, 'Log in on the web page to change your email');
+      if (!loginAllowed(ip, me.name)) throw httpError(429, 'Too many tries. Wait 15 minutes.');
+      if (users.hasPassword(me.name) && !(await users.verify(me.name, body.current))) {
+        loginFailed(ip, me.name);
+        throw httpError(400, 'Your current password is wrong');
+      }
+      if (body.drop) {
+        users.dropEmail(me.name);
+        return send(res, 200, { ok: true, ...users.emailInfo(me.name) });
+      }
+      if (!mailOn()) throw httpError(400, "This hub can't send email yet, so it can't confirm an address. An admin sets it up in .env (README → Accounts).");
+      let email, token;
+      try {
+        email = cleanEmail(body.email);
+        if (!sendAllowed(['em:' + me.name, 5, 3_600_000])) throw httpError(429, 'Too many emails. Try again in an hour.');
+        token = users.requestEmail(me.name, email);
+      } catch (e) {
+        throw e.status ? e : httpError(400, e.message);
+      }
+      const text = `Hi @${me.name},\n\nOpen this link within 24 hours to use this address for your Crosstalk account on ${hubHost()} (for password resets and Google sign-in):\n\n${linkBase()}/login#email=${token}\n\nIf you didn't ask for this, ignore this email.\n`;
+      try {
+        await mailer.send({ to: email, subject: 'Confirm your email for Crosstalk', text });
+      } catch (e) {
+        console.warn(`[mail] confirmation email for @${me.name} failed: ${e.message}`);
+        throw httpError(502, 'Could not send the email: ' + e.message);
+      }
+      return send(res, 200, { ok: true, ...users.emailInfo(me.name) });
+    }
+    case 'google/unlink': {
+      if (me.via !== 'session') throw httpError(403, 'Log in on the web page to change this');
+      try {
+        users.unlinkGoogle(me.name);
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      return send(res, 200, { ok: true, ...users.emailInfo(me.name) });
     }
   }
   throw httpError(404, 'Not found');
