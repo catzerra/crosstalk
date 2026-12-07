@@ -334,6 +334,16 @@
   .media .info b { font-size: 1.12em; overflow-wrap: anywhere; } .media .info span { color: var(--dim); font: 12.5px var(--mono); }
   .atts.many img { max-width: 240px; max-height: 180px; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; transition: transform .25s var(--spring); }
   .atts.many img:hover { transform: scale(1.02); }
+  /* a picture on its own (no name card), with a download button over its corner */
+  .pic { position: relative; display: inline-block; line-height: 0; max-width: 100%; }
+  .pic > img { display: block; max-width: min(440px, 100%); max-height: 320px; min-width: 80px; border-radius: var(--r); border: 1px solid var(--line); object-fit: contain; cursor: zoom-in; background: #0004; transition: border-color .2s, box-shadow .2s; }
+  .pic > img:hover { border-color: var(--accent-line); box-shadow: var(--shadow); }
+  .atts.many .pic > img { max-width: 240px; max-height: 180px; border-radius: 10px; }
+  .pic .pdl { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: #000a; color: #fff; border: 1px solid #fff3; opacity: 0; transition: opacity .15s; }
+  .pic .pdl svg { width: 16px; height: 16px; }
+  .pic:hover .pdl, .pic:focus-within .pdl { opacity: 1; }
+  .pic .pdl:hover { background: #000d; }
+  @media (hover: none) { .pic .pdl { opacity: 1; } }
   .atts video { display: block; max-width: min(560px, 100%); max-height: 360px; border-radius: var(--r); border: 1px solid var(--line); background: #000; }
   .atts audio { display: block; width: min(420px, 100%); }
   .fcard { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-width: 220px; max-width: 420px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel2) 70%, transparent); transition: border-color .2s; }
@@ -522,6 +532,7 @@
   #lightbox img { max-width: 94vw; max-height: 90vh; display: block; margin: 5vh auto 0; border-radius: 10px; box-shadow: 0 30px 80px #000; transition: transform .25s var(--ease); }
   #lightbox .lb-btn { position: fixed; top: 50%; width: 48px; height: 48px; border-radius: 50%; border: 1px solid #fff3; background: #0008; color: #fff; display: grid; place-items: center; cursor: pointer; }
   #lightbox .lb-prev { left: 20px; } #lightbox .lb-next { right: 20px; } #lightbox .lb-close { top: 20px; right: 20px; }
+  #lightbox .lb-dl { top: 20px; right: 80px; text-decoration: none; } #lightbox .lb-dl svg { width: 20px; height: 20px; }
   #lightbox .lb-cap { position: fixed; bottom: 18px; left: 0; right: 0; text-align: center; color: #ddd; font-size: 13px; }
   /* settings */
   #setDlg { width: min(760px, 95vw); padding: 0; overflow: hidden; }
@@ -799,7 +810,7 @@
 <dialog id="palette"><input id="palInput" placeholder="Jump to a room, agent, note or action… (type to search messages)" autocomplete="off"><div id="palList"></div>
   <div class="pal-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div></dialog>
 
-<dialog id="lightbox"><img alt=""><button class="lb-btn lb-prev" data-i="left"></button><button class="lb-btn lb-next" data-i="right"></button><button class="lb-btn lb-close" data-i="x"></button><div class="lb-cap"></div></dialog>
+<dialog id="lightbox"><img alt=""><button class="lb-btn lb-prev" data-i="left"></button><button class="lb-btn lb-next" data-i="right"></button><button class="lb-btn lb-close" data-i="x"></button><a class="lb-btn lb-dl" href="#" download title="Download"></a><div class="lb-cap"></div></dialog>
 <div id="toasts"></div>
 
 <script>
@@ -1185,17 +1196,15 @@ function fileHtml(f) {
   const card = `<div class="fcard"><span class="fi">${icon(fileIcon(f))}</span><span class="ft"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${sizeTxt(f.size || 0)} · ${esc(e || (m.split('/')[1] || 'file'))}</span></span><span class="fa">${text ? `<a href="#" data-fprev="${esc(f.id)}" title="Show / hide the text">${icon('eye')}</a>` : ''}<a href="${fileHref(f)}" target="_blank" rel="noopener" title="Open">${icon('external')}</a><a href="${fileHref(f, true)}" download="${esc(f.name)}" title="Download">${icon('download')}</a></span></div>`;
   return `<div class="fwrap">${media}${card}</div>`;
 }
+// A picture: just the image (click to zoom) and a download button over its corner.
+const picHtml = (f) => `<span class="pic"><img src="${fileUrl(f.id)}" alt="${esc(f.name)}" title="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy"><a class="pdl" href="${fileHref(f, true)}" download="${esc(f.name)}" title="Download ${esc(f.name)}">${icon('download')}</a></span>`;
 function attHtml(m) {
   const all = m.attachments || [];
   if (!all.length) return '';
   const files = all.filter((f) => !isPic(f)), a = all.filter(isPic);
   const fh = files.length ? `<div class="atts">${files.map(fileHtml).join('')}</div>` : '';
   if (!a.length) return fh;
-  if (a.length === 1) {
-    const f = a[0];
-    return `<div class="atts"><div class="media"><img src="${fileUrl(f.id)}" alt="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy"><div class="info">${icon('image')}<b>${esc(f.name.replace(/\.[a-z0-9]+$/i, ''))}</b><span>${(f.size / 1024).toFixed(0)} KB · ${esc((f.mime || '').replace('image/', ''))}</span></div></div></div>` + fh;
-  }
-  return `<div class="atts many">${a.map((f) => `<img src="${fileUrl(f.id)}" alt="${esc(f.name)}" title="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy">`).join('')}</div>` + fh;
+  return `<div class="atts${a.length > 1 ? ' many' : ''}">${a.map(picHtml).join('')}</div>` + fh;
 }
 function msgHtml(m, prev) {
   let sep = '';
@@ -2305,12 +2314,14 @@ function openLightbox(id) {
 function showLb() {
   const a = lbList[lbIdx]; if (!a) return;
   $('#lightbox img').src = fileUrl(a.id);
+  const dl = $('#lightbox .lb-dl'); dl.href = fileHref(a, true); dl.download = a.name || a.id; dl.innerHTML = icon('download');
   $('.lb-cap').textContent = `${a.name} · from ${a.from} · ${lbIdx + 1} / ${lbList.length}`;
   $('.lb-prev').hidden = $('.lb-next').hidden = lbList.length < 2;
 }
 $('#lightbox').addEventListener('click', (e) => {
   if (e.target.closest('.lb-prev')) { lbIdx = (lbIdx - 1 + lbList.length) % lbList.length; showLb(); }
   else if (e.target.closest('.lb-next')) { lbIdx = (lbIdx + 1) % lbList.length; showLb(); }
+  else if (e.target.closest('.lb-dl')) return; // download, stay open
   else if (e.target.tagName !== 'IMG') $('#lightbox').close();
 });
 $('#lightbox').addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') $('.lb-prev').click(); if (e.key === 'ArrowRight') $('.lb-next').click(); });
