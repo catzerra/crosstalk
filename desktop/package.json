@@ -1,7 +1,7 @@
 {
   "name": "crosstalk-app",
   "productName": "Crosstalk Desktop",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Crosstalk desktop app: your Crosstalk server in its own window",
   "author": "Crosstalk",
   "private": true,

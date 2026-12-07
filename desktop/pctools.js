@@ -21,6 +21,29 @@ const SKIP = new Set(['crosstalk']); // the hub itself
 const POLL_TIMEOUT_MS = 40_000;
 const REHELLO_MS = 10 * 60_000;
 const RETRY_FAILED_MS = 2 * 60_000;
+// attach_picture { path }: your agent can post an image file from this PC in the chat (only while sharing,
+// only for your own turns; the server refuses it for people you share an agent with).
+const PIC_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const PIC_BYTES = 10 * 1024 * 1024;
+
+// Reads one image file for attach_picture. Only PNG, JPG, GIF and WebP files whose bytes match, up to 10 MB.
+function readPicture(file) {
+  const p = path.resolve(String(file ?? '').replace(/^~(?=[\\/]|$)/, os.homedir()));
+  const mime = PIC_MIME[path.extname(p).toLowerCase()];
+  if (!mime) throw new Error('Only PNG, JPG, GIF or WebP files can be posted');
+  const st = fs.statSync(p, { throwIfNoEntry: false });
+  if (!st?.isFile()) throw new Error(`No file at ${p}`);
+  if (st.size > PIC_BYTES) throw new Error('That picture is over 10 MB');
+  const buf = fs.readFileSync(p);
+  const real =
+    buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'image/png'
+    : buf[0] === 0xff && buf[1] === 0xd8 ? 'image/jpeg'
+    : buf.subarray(0, 4).toString('latin1') === 'GIF8' ? 'image/gif'
+    : buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp'
+    : null;
+  if (!real) throw new Error('That file is not a PNG, JPG, GIF or WebP image');
+  return { content: [{ type: 'image', data: buf.toString('base64'), mimeType: real }] };
+}
 
 function readJson(file) {
   try {
@@ -348,7 +371,7 @@ class PcTools {
       await this.mnemosCheck();
       mn = { signedIn: Boolean(this.mn.signedIn), account: this.mn.account };
     }
-    const r = await this.#api('POST', '/api/pc/hello', { device: this.settings.device, name: os.hostname(), connectors, ...(mn ? { mnemos: mn } : {}) });
+    const r = await this.#api('POST', '/api/pc/hello', { device: this.settings.device, name: os.hostname(), connectors, files: true, ...(mn ? { mnemos: mn } : {}) });
     if (r.status === 401) return null;
     if (r.status !== 200) throw new Error(r.data?.error || `HTTP ${r.status}`);
     this.you = r.data.you || '';
@@ -409,7 +432,8 @@ class PcTools {
 
   async #run(call, gen) {
     const isMnemos = call.kind === 'mnemos';
-    const entry = { at: Date.now(), bot: String(call.bot ?? ''), connector: isMnemos ? 'Mnemos' : String(call.connector ?? ''), tool: isMnemos ? (call.readOnly ? 'answer (read-only)' : 'answer') : String(call.tool ?? ''), status: 'running' };
+    const isFile = call.kind === 'file';
+    const entry = { at: Date.now(), bot: String(call.bot ?? ''), connector: isMnemos ? 'Mnemos' : isFile ? 'Picture' : String(call.connector ?? ''), tool: isMnemos ? (call.readOnly ? 'answer (read-only)' : 'answer') : isFile ? path.basename(String(call.path ?? '')) : String(call.tool ?? ''), status: 'running' };
     this.log.push(entry);
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
     this.onUpdate();
@@ -422,6 +446,8 @@ class PcTools {
         if (!this.settings.mnemos) throw new Error('Mnemos is turned off on this PC (Crosstalk Desktop → PC tools…)');
         const text = await mnemos.answer(String(call.prompt ?? ''), { cwd: this.settings.mnemosDir, write: this.settings.mnemosWrite, readOnly: call.readOnly !== false, signal: ac.signal });
         result = { content: [{ type: 'text', text }] };
+      } else if (isFile) {
+        result = readPicture(call.path);
       } else {
         if (!this.settings.connectors.includes(entry.connector)) throw new Error(`${entry.connector} is not shared on this PC`);
         const gw = await this.#gateway();

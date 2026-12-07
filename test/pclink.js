@@ -82,7 +82,7 @@ try {
   // A hub bot on a turn the hub owner (here: alice) asked for: alice's PC, and her name in the brief.
   const hubTurn = await link.claudeCode({ name: 'claude', provider: 'claude-code', pcOwner: 'alice' });
   assert.ok(hubTurn);
-  assert.deepEqual(hubTurn.names.sort(), ['blender', 'roblox_studio']);
+  assert.deepEqual(hubTurn.names.sort(), ['blender', 'crosstalk', 'roblox_studio']);
   assert.match(link.brief({ name: 'claude', provider: 'claude-code', pcOwner: 'alice' }), /@alice's \(the hub owner/);
   hubTurn.close();
   // pcOwner never moves someone's own agent to another PC.
@@ -116,8 +116,8 @@ try {
   // Alice's own agent: one server per shared connector, on loopback, with a long random token.
   const conn = await link.claudeCode(alice);
   assert.ok(conn && fs.existsSync(conn.file));
-  assert.deepEqual(conn.names.sort(), ['blender', 'roblox_studio']);
-  assert.equal(conn.allow, conn.names.map((n) => 'mcp__pc_' + n).join(','));
+  assert.deepEqual(conn.names.sort(), ['blender', 'crosstalk', 'roblox_studio']);
+  assert.deepEqual(conn.allow.split(',').sort(), conn.names.map((n) => 'mcp__pc_' + n).sort());
   const cfg = JSON.parse(fs.readFileSync(conn.file, 'utf8')).mcpServers;
   const url = cfg.pc_blender.url;
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{64}\/blender$/);
@@ -141,13 +141,13 @@ try {
   assert.equal(link.brief(asGuest()), '');
   assert.equal(await link.claudeCode(asGuest([])), null);
   const gConn = await link.claudeCode(asGuest(['roblox_studio', 'astralis']));
-  assert.deepEqual(gConn.names, ['roblox_studio']);
+  assert.deepEqual(gConn.names, ['roblox_studio', 'crosstalk']);
   const gBrief = link.brief(asGuest(['roblox_studio']));
   assert.match(gBrief, /roblox_studio/);
   assert.doesNotMatch(gBrief, /blender/);
   assert.match(gBrief, /@carol is asking now/);
   const gCfg = JSON.parse(fs.readFileSync(gConn.file, 'utf8')).mcpServers;
-  assert.deepEqual(Object.keys(gCfg), ['pc_roblox_studio']);
+  assert.deepEqual(Object.keys(gCfg), ['pc_roblox_studio', 'pc_crosstalk']);
   const gCall = await rpc(gCfg.pc_roblox_studio.url, 'tools/call', { name: 'execute_luau', arguments: { code: 'print(1)' } });
   assert.equal(textOf(gCall), 'ran roblox_studio.execute_luau');
   assert.equal(desk.seen.at(-1).bot, 'claude-alice (for @carol)');
@@ -170,6 +170,72 @@ try {
   const fwd = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(fwd.status, 403);
   ok('wrong tokens and proxied requests are refused');
+
+  // Pictures: images in PC tool results are numbered, and attach_picture posts them (or an image file
+  // from the PC, via Crosstalk Desktop 1.4+) with the reply.
+  {
+    const pl = new PcLink({ dataDir: path.join(tmp, 'pics'), version: 'test', onlineMs: 400 });
+    const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001', 'hex');
+    const shot = { name: 'blender', tools: [{ name: 'screenshot', inputSchema: { type: 'object' } }] };
+    pl.hello('alice', { device: 'alice-pc-pic1', name: 'Pic PC', connectors: [shot], files: true });
+    const seen = [];
+    let on = true;
+    (async () => {
+      while (on) {
+        let calls;
+        try {
+          calls = await pl.poll('alice', 'alice-pc-pic1', 200);
+        } catch {
+          return;
+        }
+        for (const c of calls) {
+          seen.push(c);
+          if (c.kind === 'file') pl.result('alice', 'alice-pc-pic1', c.path.endsWith('.png') ? { id: c.id, result: { content: [{ type: 'image', data: PNG.toString('base64'), mimeType: 'image/png' }] } } : { id: c.id, error: 'Only PNG, JPG, GIF or WebP files can be posted' });
+          else pl.result('alice', 'alice-pc-pic1', { id: c.id, result: { content: [{ type: 'text', text: 'the viewport' }, { type: 'image', data: PNG.toString('base64'), mimeType: 'image/png' }] } });
+        }
+      }
+    })();
+    const pc = await pl.claudeCode(alice);
+    const pcfg = JSON.parse(fs.readFileSync(pc.file, 'utf8')).mcpServers;
+    assert.ok(pc.allow.split(',').includes('mcp__pc_crosstalk'));
+    assert.match(pl.brief(alice), /mcp__pc_crosstalk__attach_picture/);
+    const attach = (args) => rpc(pcfg.pc_crosstalk.url, 'tools/call', { name: 'attach_picture', arguments: args });
+    assert.deepEqual((await rpc(pcfg.pc_crosstalk.url, 'tools/list', {})).body.result.tools.map((t) => t.name), ['attach_picture']);
+    assert.match(textOf(await attach({ picture: 1 })), /No PC tool returned a picture/);
+    const sr = await rpc(pcfg.pc_blender.url, 'tools/call', { name: 'screenshot', arguments: {} });
+    assert.equal(sr.body.result.content[1].type, 'image', 'the agent still sees the picture');
+    assert.match(textOf(sr), /picture #1/);
+    assert.match(textOf(await attach({ picture: 2 })), /no picture #2/);
+    assert.match(textOf(await attach({ picture: 1, name: 'katana view' })), /Attached katana view\.png/);
+    assert.match(textOf(await attach({ path: 'C:\\Users\\alice\\Pictures\\render.png' })), /Attached render\.png/);
+    assert.equal(seen.at(-1).kind, 'file');
+    assert.equal(seen.at(-1).path, 'C:\\Users\\alice\\Pictures\\render.png');
+    const bad = await attach({ path: 'C:\\secrets.txt' });
+    assert.ok(bad.body.result.isError && /Only PNG/.test(textOf(bad)));
+    assert.deepEqual(pc.pictures().map((p) => p.name), ['katana view.png', 'render.png']);
+    assert.ok(pc.pictures()[0].buffer.equals(PNG));
+    await attach({ picture: 1 });
+    await attach({ picture: 1 });
+    assert.match(textOf(await attach({ picture: 1 })), /already attached 4/);
+    assert.equal(pc.pictures().length, 4);
+    pc.close();
+    assert.deepEqual(pc.pictures(), []);
+    // People the agent is shared with can't pull files off the owner's PC.
+    const g = await pl.claudeCode(Object.create(alice, { guest: { value: 'carol', enumerable: true }, pcOnly: { value: ['blender'], enumerable: true } }));
+    const gUrl = JSON.parse(fs.readFileSync(g.file, 'utf8')).mcpServers.pc_crosstalk.url;
+    assert.match(textOf(await rpc(gUrl, 'tools/call', { name: 'attach_picture', arguments: { path: 'C:\\a.png' } })), /Only @alice/);
+    g.close();
+    // An older Crosstalk Desktop (no file support): numbered pictures still work, paths explain why not.
+    pl.hello('alice', { device: 'alice-pc-pic1', name: 'Pic PC', connectors: [shot] });
+    const old = await pl.claudeCode(alice);
+    const oUrl = JSON.parse(fs.readFileSync(old.file, 'utf8')).mcpServers.pc_crosstalk.url;
+    assert.match(textOf(await rpc(oUrl, 'tools/call', { name: 'attach_picture', arguments: { path: 'C:\\a.png' } })), /Crosstalk Desktop 1\.4/);
+    old.close();
+    on = false;
+    pl.cancelPoll('alice', 'alice-pc-pic1');
+    pl.close();
+    ok("pictures from PC tools are numbered and attached; files only on the owner's own turn and a 1.4+ desktop; 4 per reply");
+  }
 
   // Bob can't answer or poll Alice's calls, even knowing a call id.
   assert.throws(() => link.poll('bob', 'alice-pc-0001', 10), /Unknown PC/);

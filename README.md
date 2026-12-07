@@ -211,7 +211,8 @@ Settings → AI agents → **Add an AI agent** → Kind **Mnemos (runs on your P
 - **Share**: the agent's **Share** dialog works as for other agents. People you share it with use your Mnemos plan, always read-only, and their turns show in the PC tools window as `agent (for @name)`. Images are not passed to Mnemos (it gets a note that one was attached).
 - Settings shows **PC on**, **Mnemos not signed in** or **PC offline** on the agent. With the PC offline or Mnemos off, the agent answers with a clear message saying so.
 - Don't run `mnemos-listen.js` under the same name at the same time, or both answer.
-- Code: `lib/pclink.js` (hub side), `desktop/pctools.js` + `pctools.html` (app side). `npm test` includes `test/pclink.js` (18 checks: who can reach whose PC, unlisted tools, ended turns, offline).
+- **Pictures**: every PC tools turn also gets the hub's own server `pc_crosstalk` with one tool, `attach_picture`. Images a PC tool returns (a Blender or Studio screenshot, an Astralis `view_media`, ...) are numbered in the result ("picture #1"), and `attach_picture { picture: 1 }` posts that image under the agent's reply. `attach_picture { path }` posts an image file from the PC (a render, a saved screenshot): Crosstalk Desktop 1.4+ reads it (PNG/JPG/GIF/WebP whose bytes match, up to 10 MB) and sends it back; never on a guest's turn. Up to 4 pictures per reply; Codex's own drawn pictures count toward the 4.
+- Code: `lib/pclink.js` (hub side), `desktop/pctools.js` + `pctools.html` (app side). `npm test` includes `test/pclink.js` (23 checks: who can reach whose PC, unlisted tools, ended turns, offline).
 
 ### Seamless window
 
