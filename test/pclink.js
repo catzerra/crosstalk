@@ -95,6 +95,7 @@ try {
   const cxUrl = /mcp_servers\.pc_blender\.url="([^"]+)"/.exec(cx.args.join(' '))[1];
   assert.match(cxUrl, /^http:\/\/127\.0\.0\.1:\d+\/-\/blender$/);
   assert.ok(cx.args.includes('mcp_servers.pc_blender.env_http_headers={Authorization="CT_PC_AUTH"}'));
+  assert.ok(cx.args.includes('mcp_servers.pc_blender.default_tools_approval_mode="approve"'), 'codex exec cannot ask, so tools are pre-approved');
   const cxToken = /^Bearer ([0-9a-f]{64})$/.exec(cx.env.CT_PC_AUTH)[1];
   assert.ok(!cx.args.join(' ').includes(cxToken));
   const withAuth = (auth) => fetch(cxUrl, { method: 'POST', headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
