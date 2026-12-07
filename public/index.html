@@ -424,6 +424,24 @@
   .pic:hover .pdl, .pic:focus-within .pdl { opacity: 1; }
   .pic .pdl:hover { background: #000d; }
   @media (hover: none) { .pic .pdl { opacity: 1; } }
+  /* Files panel: everything shared in the rooms you can see */
+  .fchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .fchips button { height: 28px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+  .fchips button.on { background: var(--accent-soft, color-mix(in srgb, var(--accent) 18%, transparent)); color: var(--text); border-color: var(--accent-line); }
+  .fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .fgrid .fcell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .fgrid .pic { display: block; }
+  .fgrid .pic > img { width: 100%; height: 110px; max-width: none; min-width: 0; object-fit: cover; border-radius: 10px; }
+  .fmeta { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fmeta a { color: inherit; cursor: pointer; } .fmeta a:hover { color: var(--text); }
+  .flist { display: flex; flex-direction: column; gap: 10px; }
+  .flist .fcard { min-width: 0; max-width: none; }
+  .flist video { max-width: 100%; max-height: 220px; border-radius: 10px; }
+  .flist audio { width: 100%; }
+  .orgjob { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+  .orgjob .top { display: flex; align-items: center; gap: 12px; } .orgjob .top .l { flex: 1; }
+  .orgjob .top .l b { display: block; } .orgjob .top .l span { color: var(--dim); font-size: 12.5px; }
+  .orgjob .last { margin-top: 8px; font-size: 12.5px; color: var(--dim); } .orgjob .last.bad { color: var(--bad, #ff6b6b); }
   .atts video { display: block; max-width: min(560px, 100%); max-height: 360px; border-radius: var(--r); border: 1px solid var(--line); background: #000; }
   .atts audio { display: block; width: min(420px, 100%); }
   .fcard { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-width: 220px; max-width: 420px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel2) 70%, transparent); transition: border-color .2s; }
@@ -494,8 +512,11 @@
   #panelResize { position: absolute; top: 0; left: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 6; touch-action: none; }
   #panelResize:hover, #panelResize.drag { background: linear-gradient(90deg, transparent 1px, var(--accent-line) 1px, var(--accent-line) 3px, transparent 3px); }
   .ptabs { display: flex; align-items: center; gap: 1px; padding: 12px 8px 0 12px; }
-  .ptabs .icon-btn { width: 30px; height: 30px; flex: none; }
-  .ptab { position: relative; height: 34px; padding: 0 9px; font-size: .95em; white-space: nowrap; border: 0; border-radius: 9px; background: transparent; color: var(--dim); cursor: pointer; font-weight: 600; transition: color .16s, background-color .16s; }
+  .ptabs .icon-btn { width: 30px; height: 30px; flex: none; margin-left: auto; }
+  /* the tabs scroll sideways when the panel is narrow; the close button stays put */
+  .ptabrow { position: relative; display: flex; gap: 1px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
+  .ptabrow::-webkit-scrollbar { display: none; }
+  .ptab { position: relative; flex: none; height: 34px; padding: 0 8px; font-size: .95em; white-space: nowrap; border: 0; border-radius: 9px; background: transparent; color: var(--dim); cursor: pointer; font-weight: 600; transition: color .16s, background-color .16s; }
   .ptab:hover { color: var(--text); background: var(--hover); }
   .ptab.on { color: var(--text); background: var(--accent-soft); }
   .ptab .n { font-size: 11px; color: var(--dim); margin-left: 3px; }
@@ -748,6 +769,7 @@
         <div class="item" data-ptab="agents"><span class="ic" data-i="bot"></span><span class="lbl">Agents</span><span class="count" id="agCount"></span></div>
         <div class="item" data-ptab="users"><span class="ic" data-i="user"></span><span class="lbl">Users</span><span class="count" id="usCount"></span></div>
         <div class="item" data-ptab="tasks"><span class="ic" data-i="tasks"></span><span class="lbl">Tasks</span><span class="count" id="tkCount"></span></div>
+        <div class="item" data-ptab="files"><span class="ic" data-i="image"></span><span class="lbl">Files</span><span class="count" id="flCount"></span></div>
         <div class="item" data-ptab="workshop"><span class="ic" data-i="clapper"></span><span class="lbl">Workshop</span><span class="count" id="wsCount"></span></div>
       </div>
     </div>
@@ -790,12 +812,14 @@
   <aside id="panel">
     <div id="panelResize" title="Drag to resize (double-click to reset)"></div>
     <div class="ptabs" id="ptabs">
+      <div class="ptabrow">
       <button class="ptab" data-ptab="workshop">Workshop</button>
       <button class="ptab" data-ptab="tasks">Tasks<span class="n" id="tkN"></span></button>
       <button class="ptab" data-ptab="agents">Agents</button>
       <button class="ptab" data-ptab="users">Users</button>
       <button class="ptab" data-ptab="playbook">Playbook</button>
-      <span class="grow"></span>
+      <button class="ptab" data-ptab="files">Files</button>
+      </div>
       <button class="icon-btn" id="panelClose" title="Close panel" data-i="x"></button>
     </div>
     <div id="pbody"></div>
@@ -878,6 +902,7 @@
       <div class="item" data-set="agents" hidden><span class="ic" data-i="bot"></span><span class="lbl">AI agents</span></div>
       <div class="item" data-set="accounts"><span class="ic" data-i="user"></span><span class="lbl">Accounts</span></div>
       <div class="item" data-set="connectors"><span class="ic" data-i="plug"></span><span class="lbl">Connectors</span></div>
+      <div class="item" data-set="organizer" hidden><span class="ic" data-i="sparkles"></span><span class="lbl">Organizer</span></div>
       <div class="item" data-set="notify"><span class="ic" data-i="bell"></span><span class="lbl">Notifications</span></div>
       <div class="item" data-set="keys"><span class="ic" data-i="key"></span><span class="lbl">Shortcuts</span></div>
       <div class="grow"></div>
@@ -972,7 +997,7 @@ document.getElementById('splash')?.addEventListener('click', () => { if (perform
 let pageStamp = '', reloadHinted = false; // version|username the page was loaded with
 let current = decodeURIComponent(location.hash.slice(1)) || localStorage.ctRoom || 'general';
 const QS = new URLSearchParams(location.search);
-let ptab = (['workshop', 'tasks', 'agents', 'users', 'playbook'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
+let ptab = (['workshop', 'tasks', 'agents', 'users', 'playbook', 'files'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
 const cache = new Map(), more = new Map(), unread = new Map(), typing = new Map();
 let pending = [], wsPending = [], editingNote = null, replyTo = null, tasksAll = false;
 
@@ -1374,6 +1399,7 @@ function flashMsg(id) {
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
 }
 function onMsg(m) {
+  if (m.attachments?.length && ptab === 'files' && (!files.here || m.room === current)) loadFiles(400);
   const list = cache.get(m.room);
   if (list && !list.some((x) => x.id === m.id)) list.push(m);
   if (m.room === current) {
@@ -1458,6 +1484,8 @@ function connect() {
       if (!atBottom) l.scrollTop = l.scrollHeight - fromBottom; // keep your place if you were reading back
     }
     if (botsChanged && $('#setDlg').open && (setTab === 'agents' || setTab === 'accounts')) renderSettings();
+    if ($('#setDlg').open && setTab === 'organizer' && JSON.stringify(S.organizer) !== orgSeen) { orgSeen = JSON.stringify(S.organizer); if (!document.activeElement?.closest?.('#setBody select')) renderSettings(); }
+    $$('#setDlg [data-set="organizer"]').forEach((el) => (el.hidden = !S.organizer));
     if ($('#adminLink')) $('#adminLink').hidden = S.role ? S.role !== 'admin' : false;
     if ($('#findPeople')) $('#findPeople').hidden = Boolean(S.users && S.role !== 'admin');
     hideSplash();
@@ -1499,8 +1527,10 @@ function togglePanel(force) {
 }
 function renderPanel() {
   $$('.ptab').forEach((b) => b.classList.toggle('on', b.dataset.ptab === ptab));
+  const on = $('.ptab.on'), row = on?.parentElement; // keep the open tab in view when the tabs scroll
+  if (row && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = on.offsetLeft - 8;
   const body = $('#pbody');
-  const html = ptab === 'tasks' ? panelTasks() : ptab === 'agents' ? panelAgents() : ptab === 'users' ? panelUsers() : ptab === 'playbook' ? panelPlaybook() : panelWorkshop();
+  const html = ptab === 'tasks' ? panelTasks() : ptab === 'agents' ? panelAgents() : ptab === 'users' ? panelUsers() : ptab === 'playbook' ? panelPlaybook() : ptab === 'files' ? panelFiles() : panelWorkshop();
   if (body._tab !== ptab) { body._tab = ptab; body._html = null; }
   setHtml(body, html);
 }
@@ -1865,6 +1895,43 @@ function panelPlaybook() {
     || '<div class="hint">Empty: workshop syntheses and saved messages land here. Every bot reads the Playbook before it answers.</div>');
 }
 let nbFilter = '';
+
+// ---------- files panel ----------
+// Every picture, video, sound, model and file shared in the rooms you can see (GET /api/files), newest first.
+const FKINDS = [['', 'All'], ['image', 'Pictures'], ['video', 'Videos'], ['audio', 'Sounds'], ['model', '3D models'], ['text', 'Text & code'], ['other', 'Other']];
+const files = { kind: localStorage.ctFilesKind || '', here: localStorage.ctFilesHere === '1', q: '', list: null, loading: false, key: '', timer: null };
+function loadFiles(soon) {
+  clearTimeout(files.timer);
+  if (soon) { files.timer = setTimeout(() => loadFiles(), soon); return; }
+  const qs = new URLSearchParams({ limit: '400' });
+  if (files.kind) qs.set('kind', files.kind);
+  if (files.here) qs.set('room', current);
+  if (files.q.trim()) qs.set('q', files.q.trim());
+  const key = qs.toString();
+  files.loading = true; files.key = key; files.room = current;
+  api('/api/files?' + key).then((r) => { if (files.key === key) { files.list = Array.isArray(r) ? r : r.files || []; } }).catch((e) => { if (files.key === key) files.list = []; showError(e); }).finally(() => { if (files.key === key) { files.loading = false; if (ptab === 'files') renderPanel(); } });
+}
+function fileMeta(f) {
+  return `<div class="fmeta" title="${esc(f.name)}"><a data-room="${esc(f.room)}">${esc(roomLabel(f.room))}</a> · ${esc(displayName(f.from))} · ${ago(f.ts)}</div>`;
+}
+function panelFiles() {
+  if (files.here && files.room !== current && !files.loading) files.list = null;
+  if (!files.list && !files.loading) loadFiles();
+  const chips = FKINDS.map(([k, l]) => `<button type="button" data-fkind="${k}" class="${files.kind === k ? 'on' : ''}">${l}</button>`).join('');
+  const head = `<div class="ph">Files</div><div style="display:flex;gap:8px;margin-bottom:10px"><input type="search" id="flFilter" placeholder="Search by name…" style="flex:1" value="${esc(files.q)}"><button type="button" class="btn sm" style="height:38px" id="flHere" title="Only this room / every room you can see">${files.here ? esc(roomLabel(current)) : 'All rooms'}</button></div><div class="fchips">${chips}</div>`;
+  if (!files.list) return head + '<div class="hint">Loading…</div>';
+  if (!files.list.length) return head + `<div class="hint">${files.q || files.kind || files.here ? 'Nothing matches.' : 'Nothing shared yet: pictures, videos and files posted in any room you can see show up here.'}</div>`;
+  const pics = files.list.filter(isPic), rest = files.list.filter((f) => !isPic(f));
+  return head + (pics.length ? `<div class="fgrid">${pics.map((f) => `<div class="fcell">${picHtml(f)}${fileMeta(f)}</div>`).join('')}</div>` : '')
+    + (rest.length ? `<div class="flist">${rest.map((f) => `<div>${fileHtml(f)}${fileMeta(f)}</div>`).join('')}</div>` : '')
+    + (files.list.length >= 400 ? '<div class="hint" style="margin-top:10px">Showing the newest 400. Search or filter to find older ones.</div>' : '');
+}
+document.addEventListener('click', (e) => {
+  const k = e.target.closest('[data-fkind]');
+  if (k) { files.kind = k.dataset.fkind; localStorage.ctFilesKind = files.kind; files.list = null; renderPanel(); return; }
+  if (e.target.closest('#flHere')) { files.here = !files.here; localStorage.ctFilesHere = files.here ? '1' : '0'; files.list = null; renderPanel(); }
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'flFilter') { files.q = e.target.value; loadFiles(250); } });
 
 // ---------- composer ----------
 const input = $('#input');
@@ -2340,7 +2407,7 @@ document.addEventListener('click', async (e) => {
   else if (t.dataset.at) { input.value += (input.value && !input.value.endsWith(' ') ? ' ' : '') + '@' + t.dataset.at + ' '; input.focus(); autosize(); }
   else if (t.dataset.complete) complete(t.dataset.complete, t.dataset.kind);
   else if (t.dataset.note) openNote(S.notes.find((n) => n.id === t.dataset.note));
-  else if (t.dataset.zoom) openLightbox(t.dataset.zoom);
+  else if (t.dataset.zoom) openLightbox(t.dataset.zoom, t.closest('#pbody') && ptab === 'files' ? (files.list || []).filter(isPic) : null);
   else if (t.dataset.ptab) { if (t.closest('#navList') && ptab === t.dataset.ptab && !$('#app').classList.contains('nopanel')) togglePanel(false); else setPtab(t.dataset.ptab); }
   else if (t.dataset.copycode !== undefined) { navigator.clipboard.writeText(t.closest('.codebox').querySelector('code').textContent); toast('Code copied', 'ok'); }
   else if (t.dataset.task) setPtab('tasks');
@@ -2388,8 +2455,8 @@ $('#pbody').addEventListener('click', (e) => { if (e.target.closest('#newNote'))
 
 // ---------- lightbox ----------
 let lbList = [], lbIdx = 0;
-function openLightbox(id) {
-  lbList = (cache.get(current) || []).flatMap((m) => (m.attachments || []).filter(isPic).map((a) => ({ ...a, from: m.from })));
+function openLightbox(id, list) {
+  lbList = list || (cache.get(current) || []).flatMap((m) => (m.attachments || []).filter(isPic).map((a) => ({ ...a, from: m.from })));
   lbIdx = Math.max(0, lbList.findIndex((a) => a.id === id));
   showLb(); $('#lightbox').showModal();
 }
@@ -2490,12 +2557,46 @@ $('#planDlg').addEventListener('close', async () => {
 // ---------- settings ----------
 const ACCENTS = ['', '#5b8cff', '#38bdf8', '#2dd4bf', '#3fb27f', '#a3e635', '#fbbf24', '#ff8a4c', '#ff6fa3', '#b07cff', '#e7edfb'];
 let setTab = 'look';
+let orgSeen = '';
 function themeGroup(title, sub, pick) {
   const list = Object.entries(CTTheme.THEMES).filter(pick);
   return list.length ? `<div class="tgroup"><b>${title}</b><span>${sub} · ${list.length}</span></div><div class="themes">${list.map(([k, t]) => `<button type="button" class="theme-card ${P().theme === k ? 'on' : ''}" data-theme="${k}">${t.thumb ? `<div class="pv img" style="background-image:url('${t.thumb}')"><span class="vb">${t.video ? 'LIVE' : 'SCENE'}</span></div>` : `<div class="pv" style="background:${t.bg}"><i style="background:${t.panel};border-right:1px solid ${t.line}"></i><div class="m" style="background:${t.sky ? `radial-gradient(circle at 80% 0, ${t.glow1}, transparent 70%)` : 'none'}"><b style="width:70%;background:${t.text};opacity:.85"></b><b style="width:45%;background:${t.dim}"></b><b style="width:36%;background:${t.accent};height:11px;margin-top:auto;border-radius:4px"></b></div></div>`}<div class="nm">${esc(t.label)}</div></button>`).join('')}</div>` : '';
 }
 function seg(key, opts) { return `<div class="seg">${opts.map(([v, l]) => `<button type="button" data-pref="${key}" data-val="${v}" class="${String(P()[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`; }
 function toggle(key) { return `<div class="switch ${P()[key] ? 'on' : ''}" data-ptoggle="${key}" style="height:30px;padding:0 6px"><span class="knob"></span></div>`; }
+// Settings → Organizer: what the auto organizer does, which hub bot does it, and Run now.
+const ORG_JOBS = [
+  ['rooms', 'Rooms into channels', 'Every 30 minutes, rooms that are not in a channel yet (and have a few messages) are filed into a matching channel, or a new one. Private rooms, DMs and #general are left alone, and a room you move yourself is never moved back.'],
+  ['tasks', 'Chats into tasks & notes', 'Every hour it reads what was said in the public rooms and adds the to-dos it finds to Tasks and the decisions and lessons to the Playbook, skipping ones that are already there.'],
+  ['digest', 'Daily digest', 'Once a day it posts a short summary of what happened in each room to #digest.'],
+];
+function organizerTab() {
+  const o = S.organizer;
+  const tzs = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return [o.tz]; } })();
+  const lastTxt = (j) => { const l = o.last?.[j]; return o.running?.includes(j) ? `<div class="last">${icon('dashed', 'spin')} Running…</div>` : l ? `<div class="last ${l.ok ? '' : 'bad'}">${l.ok ? icon('check') : icon('alert')} ${agoLong(l.at)} · ${esc(l.text || (l.ok ? 'Done' : 'Failed'))}</div>` : '<div class="last">Not run yet.</div>'; };
+  const jobs = ORG_JOBS.map(([j, t, d]) => `<div class="orgjob"><div class="top"><div class="l"><b>${t}</b><span>${d}</span></div><button type="button" class="btn sm" data-orgrun="${j}" ${o.running?.includes(j) || !o.bots.length ? 'disabled' : ''}>${icon('spark')}Run now</button><div class="switch ${o.jobs[j] ? 'on' : ''}" data-orgjob="${j}" style="height:30px;padding:0 6px"><span class="knob"></span></div></div>${lastTxt(j)}</div>`).join('');
+  const botOpts = o.bots.length ? ['', ...o.bots].map((b) => `<option value="${esc(b)}" ${(o.bot || '') === b ? 'selected' : ''}>${b ? '@' + esc(b) : 'Any ready hub bot'}</option>`).join('') : '<option value="">No hub bot is ready</option>';
+  return `<h3>Auto organizer</h3><div class="hint" style="margin-bottom:12px">Keeps the hub tidy on its own. It runs on the hub's own AI sign-ins (the hub bots), never reads DMs or private rooms, and posts nothing that pings anyone. The Files panel (right side, no AI) lists everything shared.</div>
+    ${jobs}
+    <div class="setrow"><div class="l"><b>AI that does the work</b><span>One of the hub's bots. Its usage shows on its card like a normal reply.</span></div><select id="orgBot" style="width:200px" ${o.bots.length ? '' : 'disabled'}>${botOpts}</select></div>
+    <div class="setrow"><div class="l"><b>Digest time</b><span>The digest is posted at or after this hour</span></div><select id="orgHour" style="width:120px">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${o.digestHour === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></div>
+    <div class="setrow"><div class="l"><b>Time zone</b><span>For the digest hour and "today"</span></div><select id="orgTz" style="width:220px">${tzs.map((z) => `<option ${o.tz === z ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select></div>`;
+}
+function setOrganizer(patch) { return api('/api/organizer', patch).then((v) => { S.organizer = v; if ($('#setDlg').open && setTab === 'organizer') renderSettings(); }).catch(showError); }
+document.addEventListener('click', (e) => {
+  const j = e.target.closest('[data-orgjob]');
+  if (j && S.organizer) { setOrganizer({ jobs: { [j.dataset.orgjob]: !S.organizer.jobs[j.dataset.orgjob] } }); return; }
+  const r = e.target.closest('[data-orgrun]');
+  if (r && !r.disabled) {
+    r.disabled = true;
+    api('/api/organizer', { run: r.dataset.orgrun }).then((x) => toast(x.text || 'Done', 'ok')).catch(showError);
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'orgBot') setOrganizer({ bot: e.target.value });
+  else if (e.target.id === 'orgHour') setOrganizer({ digestHour: Number(e.target.value) });
+  else if (e.target.id === 'orgTz') setOrganizer({ tz: e.target.value });
+});
 function renderSettings() {
   $$('#setDlg .set-nav .item').forEach((i) => i.classList.toggle('active', i.dataset.set === setTab));
   let h = '';
@@ -2535,6 +2636,8 @@ function renderSettings() {
     h = agentsTab();
   } else if (setTab === 'connectors') {
     h = connectorsTab();
+  } else if (setTab === 'organizer') {
+    h = organizerTab();
   } else if (setTab === 'notify') {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
     h = `<h3>Notifications</h3>
@@ -2855,6 +2958,8 @@ function openSettings(tab) {
   const member = S.users && S.role !== 'admin';
   $$('#setDlg [data-set="accounts"], #setDlg [data-set="connectors"]').forEach((el) => (el.hidden = member));
   $$('#setDlg [data-set="agents"]').forEach((el) => (el.hidden = !S.users));
+  $$('#setDlg [data-set="organizer"]').forEach((el) => (el.hidden = !S.organizer));
+  if (!S.organizer && setTab === 'organizer') setTab = 'profile';
   if (tab) setTab = tab;
   if (!S.users && setTab === 'agents') setTab = 'profile';
   if (member && ['accounts', 'connectors'].includes(setTab)) setTab = 'profile';
