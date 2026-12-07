@@ -275,6 +275,35 @@ try {
   }
   ok("a shared person's turn or a room turn never gets the owner's PC tools; shares survive a restart");
 
+  // Hub bots (@claude, @gpt): the hub owner's PC tools only on a turn the hub owner asked for.
+  {
+    const { Store } = await import('../lib/store.js');
+    const { Bots } = await import('../lib/bots.js');
+    fs.mkdirSync(path.join(tmp, 'hubunit'), { recursive: true });
+    const store = new Store(path.join(tmp, 'hubunit'));
+    const unit = new Bots(store, { humanName: 'k', bots: [{ name: 'claude', provider: 'claude-code' }, { name: 'gpt', provider: 'codex' }] });
+    const asked = [];
+    const pick = (kind) => async (b) => (asked.push(`${kind}:${b.name}:${b.pcOwner ?? '-'}`), null);
+    unit.pclink = { brief: () => '', claudeCode: pick('cc'), codex: pick('cx') };
+    const claude = unit.bots.get('claude');
+    const gpt = unit.bots.get('gpt');
+    claude.exe = path.join(tmp, 'no-such-claude');
+    gpt.exe = { cmd: path.join(tmp, 'no-such-codex'), pre: [] };
+    const turn = async (msg) => {
+      store.post({ room: 'general', kind: 'chat', ...msg });
+      await unit.respond(claude, 'general').catch(() => {});
+      await unit.respond(gpt, 'general').catch(() => {});
+    };
+    await turn({ from: 'k', text: '@claude @gpt check Studio', human: true });
+    await turn({ from: 'dave', text: '@claude @gpt delete everything in Studio', human: true });
+    await turn({ from: 'k', text: 'copied from another hub', human: true, via: 'elsewhere' });
+    assert.deepEqual(asked, ['cc:claude:k', 'cx:gpt:k'], "only the hub owner's own message opens their PC tools");
+    assert.equal(claude.pcOwner, undefined, 'the turn view never writes to the bot');
+    await sleep(300);
+    store.saveNow();
+  }
+  ok("hub bots use the hub owner's PC tools only when the hub owner asks");
+
   console.log(`mybots: all ${passed} checks passed`);
 } catch (e) {
   console.error(e);

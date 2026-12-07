@@ -70,12 +70,42 @@ try {
   assert.ok(changes.includes('alice'));
   const desk = fakeDesktop(link, 'alice', 'alice-pc-0001', (c) => `ran ${c.connector}.${c.tool}`);
 
-  // Hub bots (no owner) and other kinds of agents never get PC tools.
+  // Hub bots (no owner) and API agents get no PC tools; Codex gets no Claude Code config.
   assert.equal(await link.claudeCode({ name: 'claude', provider: 'claude-code' }), null);
   assert.equal(link.brief({ name: 'claude', provider: 'claude-code' }), '');
+  assert.equal(await link.codex({ name: 'gpt', provider: 'codex' }), null);
   assert.equal(await link.claudeCode({ name: 'gpt-alice', owner: 'alice', provider: 'codex' }), null);
   assert.equal(await link.claudeCode({ name: 'api-alice', owner: 'alice', provider: 'anthropic' }), null);
-  ok('hub bots, Codex and API agents get no PC tools');
+  assert.equal(await link.codex({ name: 'api-alice', owner: 'alice', provider: 'anthropic' }), null);
+  ok('hub bots and API agents get no PC tools');
+
+  // A hub bot on a turn the hub owner (here: alice) asked for: alice's PC, and her name in the brief.
+  const hubTurn = await link.claudeCode({ name: 'claude', provider: 'claude-code', pcOwner: 'alice' });
+  assert.ok(hubTurn);
+  assert.deepEqual(hubTurn.names.sort(), ['blender', 'roblox_studio']);
+  assert.match(link.brief({ name: 'claude', provider: 'claude-code', pcOwner: 'alice' }), /@alice's \(the hub owner/);
+  hubTurn.close();
+  // pcOwner never moves someone's own agent to another PC.
+  assert.equal(await link.claudeCode({ ...bob, pcOwner: 'alice' }), null);
+  ok("a hub bot reaches the hub owner's PC only on the owner's turn; pcOwner can't redirect an owned agent");
+
+  // Codex: overrides on the command line, the token only in the env header value.
+  const cx = await link.codex({ name: 'gpt', provider: 'codex', pcOwner: 'alice' });
+  assert.ok(cx);
+  const cxUrl = /mcp_servers\.pc_blender\.url="([^"]+)"/.exec(cx.args.join(' '))[1];
+  assert.match(cxUrl, /^http:\/\/127\.0\.0\.1:\d+\/-\/blender$/);
+  assert.ok(cx.args.includes('mcp_servers.pc_blender.env_http_headers={Authorization="CT_PC_AUTH"}'));
+  const cxToken = /^Bearer ([0-9a-f]{64})$/.exec(cx.env.CT_PC_AUTH)[1];
+  assert.ok(!cx.args.join(' ').includes(cxToken));
+  const withAuth = (auth) => fetch(cxUrl, { method: 'POST', headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  const good = await withAuth(cx.env.CT_PC_AUTH);
+  assert.equal(good.status, 200);
+  assert.deepEqual((await good.json()).result.tools.map((t) => t.name), ['get_objects_summary']);
+  assert.equal((await withAuth(null)).status, 404);
+  assert.equal((await withAuth('Bearer ' + 'b'.repeat(64))).status, 404);
+  cx.close();
+  assert.equal((await withAuth(cx.env.CT_PC_AUTH)).status, 404);
+  ok('Codex reaches the relay with a header token that dies with the turn');
 
   // Bob's agent: Alice's PC is invisible to it.
   assert.equal(await link.claudeCode(bob), null);
