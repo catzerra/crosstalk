@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, MAX_FILE_BYTES, isTextFile } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { presetsForUi } from './lib/presets.js';
@@ -123,7 +123,7 @@ const linkSig = (id, exp) => crypto.createHmac('sha256', LINK_SECRET).update(`${
 bots.imageLink = PUBLIC_URL
   ? (id) => {
       const exp = Date.now() + LINK_MS;
-      return `${PUBLIC_URL.replace(/\/+$/, '')}/pub/img/${id}?e=${exp}&s=${linkSig(id, exp)}`;
+      return `${PUBLIC_URL.replace(/\/+$/, '')}/pub/file/${id}?e=${exp}&s=${linkSig(id, exp)}`;
     }
   : null;
 // Who can be given connectors: the Claude Code / Codex bots, and agents connected over MCP (the hub runs
@@ -205,6 +205,7 @@ const mcp = new Mcp(store, {
   startWorkshop: (args) => bots.startWorkshop(args),
   owners: users ? { of: (n) => users.agentOwner(n), claim: (n, account) => users.claimAgent(n, account) } : null,
   localImages: !USERS_MODE,
+  fileLink: (id) => bots.imageLink?.(id) ?? null, // signed 30-minute download link, on a hub with a public address
 });
 const gateway = new Gateway(connectors, pkg.version);
 mcp.hiddenFor = hiddenFrom;
@@ -1024,6 +1025,7 @@ async function handleApi(req, res, url, me) {
   if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
   if (p === '/api/background') return saveBackground(req, res);
   if (p === '/api/profile/image') return saveProfileImage(req, res, url, me);
+  if (p === '/api/upload') return uploadFile(req, res, url);
   let body;
   try {
     body = JSON.parse((await readBody(req, 100 * 1024 * 1024)) || '{}');
@@ -1039,7 +1041,8 @@ async function handleApi(req, res, url, me) {
     }
     case '/api/messages': {
       const text = String(body.text ?? '').trim();
-      const attachments = saveImages(body.images);
+      const attachments = [...saveImages(body.images), ...useFiles(body.files)];
+      if (attachments.length > 10) throw httpError(400, 'Send at most 10 files per message');
       if (!text && !attachments.length) throw httpError(400, 'Message is empty');
       const room = body.room ? normRoom(body.room) : 'general';
       if (!room) throw httpError(400, 'Bad room name');
@@ -1781,11 +1784,38 @@ function saveImages(list) {
   });
 }
 
-function serveImage(res, id) {
-  const f = store.readImage(id);
-  if (!f) return send(res, 404, { error: 'No such image' });
-  res.writeHead(200, { 'content-type': f.mime, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
-  res.end(f.buffer);
+// Files uploaded earlier with POST /api/upload, sent with a message as [{ id, name }].
+function useFiles(list) {
+  if (!list) return [];
+  if (!Array.isArray(list) || list.length > 10) throw httpError(400, 'Send at most 10 files per message');
+  return list.map((f) => {
+    const a = store.attachment(String(f?.id ?? ''), f?.name);
+    if (!a) throw httpError(400, `${f?.name ?? 'file'}: upload it again (not found on the hub)`);
+    return a;
+  });
+}
+
+// POST /api/upload?name=<file name>, body = the file itself (any type, up to MAX_FILE_BYTES).
+async function uploadFile(req, res, url) {
+  const buf = await readRaw(req, MAX_FILE_BYTES);
+  try {
+    send(res, 200, store.saveFile(buf, url.searchParams.get('name') || 'file'));
+  } catch (e) {
+    throw httpError(400, e.message);
+  }
+}
+
+// Pictures, video, audio and PDFs open in the browser; text files show as plain text (never as a page);
+// everything else (and ?dl=1) downloads under its own name.
+function serveFile(req, res, id, cache, url) {
+  const f = store.fileInfo(id);
+  if (!f) return send(res, 404, { error: 'No such file' });
+  const inline = /^(image\/(png|jpeg|gif|webp)|video\/|audio\/|application\/pdf$)/.test(f.mime);
+  const text = !inline && isTextFile({ id });
+  const name = String(url?.searchParams.get('n') || id).replace(/[^\w .()-]+/g, '_').slice(0, 120);
+  const extra = inline || text ? {} : { 'content-disposition': `attachment; filename="${name}"` };
+  if (url?.searchParams.get('dl')) extra['content-disposition'] = `attachment; filename="${name}"`;
+  return serveMedia(req, res, f.file, cache, text ? 'text/plain; charset=utf-8' : f.mime, { 'content-security-policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'", ...extra });
 }
 
 // ---------- background videos / images ----------
@@ -1799,16 +1829,16 @@ const BG_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'image/png': 'png',
 const MEDIA_MIME = { mp4: 'video/mp4', webm: 'video/webm', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const BG_MAX = 200 * 1024 * 1024;
 
-function serveMedia(req, res, file, cache) {
+function serveMedia(req, res, file, cache, mime, extra = {}) {
   let st;
   try {
     st = fs.statSync(file);
   } catch {
     return send(res, 404, { error: 'Not found' });
   }
-  const type = MEDIA_MIME[path.extname(file).slice(1).toLowerCase()];
+  const type = mime ?? MEDIA_MIME[path.extname(file).slice(1).toLowerCase()];
   if (!st.isFile() || !type) return send(res, 404, { error: 'Not found' });
-  const headers = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': cache, 'x-content-type-options': 'nosniff' };
+  const headers = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': cache, 'x-content-type-options': 'nosniff', ...extra };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   if (m && (m[1] || m[2])) {
     const start = m[1] ? Number(m[1]) : Math.max(0, st.size - Number(m[2]));
@@ -1938,19 +1968,19 @@ const server = http.createServer(async (req, res) => {
       if (!authed(req, url)) return unauthorized(res);
       return serveMedia(req, res, path.join(BG_DIR, bg[2]), 'private, max-age=31536000, immutable');
     }
-    const pub = /^\/pub\/img\/([a-f0-9]{24}\.(?:png|jpg|gif|webp))$/.exec(url.pathname);
-    if (req.method === 'GET' && pub) {
+    const pub = /^\/pub\/(?:img|file)\/([a-f0-9]{24}\.[a-z0-9]{1,10})$/.exec(url.pathname);
+    if ((req.method === 'GET' || req.method === 'HEAD') && pub) {
       const exp = Number(url.searchParams.get('e'));
       const got = Buffer.from(String(url.searchParams.get('s') ?? ''));
       const want = Buffer.from(Number.isFinite(exp) ? linkSig(pub[1], exp) : '');
-      const f = exp > Date.now() && want.length && got.length === want.length && crypto.timingSafeEqual(got, want) ? store.readImage(pub[1]) : null;
-      if (!f) return send(res, 404, { error: 'This link has expired or is not valid' });
-      res.writeHead(200, { 'content-type': f.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex' });
-      return res.end(f.buffer);
+      const ok = exp > Date.now() && want.length && got.length === want.length && crypto.timingSafeEqual(got, want);
+      if (!ok || !store.fileInfo(pub[1])) return send(res, 404, { error: 'This link has expired or is not valid' });
+      res.setHeader('x-robots-tag', 'noindex');
+      return serveFile(req, res, pub[1], 'no-store', url);
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/files/')) {
       if (!authed(req, url)) return unauthorized(res);
-      return serveImage(res, url.pathname.slice('/files/'.length));
+      return serveFile(req, res, url.pathname.slice('/files/'.length), 'private, max-age=31536000, immutable', url);
     }
     if (req.method === 'GET' && (url.pathname === '/login' || url.pathname === '/join')) {
       if (!USERS_MODE) {

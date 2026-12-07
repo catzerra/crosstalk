@@ -322,6 +322,27 @@
   .media .info b { font-size: 1.12em; overflow-wrap: anywhere; } .media .info span { color: var(--dim); font: 12.5px var(--mono); }
   .atts.many img { max-width: 240px; max-height: 180px; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; transition: transform .25s var(--spring); }
   .atts.many img:hover { transform: scale(1.02); }
+  .atts video { display: block; max-width: min(560px, 100%); max-height: 360px; border-radius: var(--r); border: 1px solid var(--line); background: #000; }
+  .atts audio { display: block; width: min(420px, 100%); }
+  .fcard { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-width: 220px; max-width: 420px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel2) 70%, transparent); transition: border-color .2s; }
+  .fcard:hover { border-color: var(--accent-line); }
+  .fcard > .fi { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: rgba(var(--accent-rgb), .14); color: var(--accent); }
+  .fcard > .fi svg { width: 20px; height: 20px; }
+  .fcard .ft { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .fcard .ft b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fcard .ft span { color: var(--dim); font: 12px var(--mono); }
+  .fcard .fa { display: flex; gap: 4px; }
+  .fcard .fa a { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--dim); }
+  .fcard .fa a:hover { background: var(--hover); color: var(--text); }
+  .fcard .fa svg { width: 16px; height: 16px; }
+  .fwrap { display: flex; flex-direction: column; gap: 6px; }
+  .fprev { max-width: 560px; max-height: 260px; overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #0003; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .thumb.file { display: flex; align-items: center; gap: 8px; height: 72px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); max-width: 240px; }
+  .thumb.file .fi { color: var(--accent); display: grid; } .thumb.file .fi svg { width: 22px; height: 22px; }
+  .thumb.file .ft { display: flex; flex-direction: column; min-width: 0; font-size: 12.5px; }
+  .thumb.file .ft b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thumb.file .ft span { color: var(--dim); font: 11.5px var(--mono); }
+  .thumb.file.up .ft span { color: var(--accent); } .thumb.file.bad { border-color: var(--bad); }
   .empty { margin: 14vh auto 0; max-width: 460px; text-align: center; color: var(--dim); animation: rise .4s var(--ease); }
   .empty .orb { width: 72px; height: 72px; margin: 0 auto 16px; border-radius: 22px; display: grid; place-items: center; color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 60px -10px rgba(var(--accent-rgb), .6); }
   .empty .orb svg { width: 34px; height: 34px; }
@@ -648,16 +669,16 @@
       <form id="composer" class="composer" autocomplete="off">
         <textarea id="input" rows="1"></textarea>
         <div class="c-actions">
-          <button type="button" class="icon-btn" id="attach" title="Attach images (or paste / drop them)" data-i="clip"></button>
+          <button type="button" class="icon-btn" id="attach" title="Attach files: pictures, notes, video, 3D models... (or paste / drop them)" data-i="clip"></button>
           <span class="vsep"></span>
           <button type="button" class="icon-btn" id="atBtn" title="Mention someone" data-i="at"></button>
           <button class="btn primary send" id="sendBtn"><span data-i="send"></span>Send</button>
         </div>
       </form>
-      <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <input type="file" id="file" multiple hidden>
       <div class="composer-hint" id="hint"></div>
     </div>
-    <div id="drop">Drop images to attach, or a video to use as the background</div>
+    <div id="drop">Drop files to attach: pictures, notes, video, 3D models...</div>
   </main>
 
   <aside id="panel">
@@ -780,6 +801,10 @@ const IC = {
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-.9.7-1.5 1.7-1.5H17a4 4 0 0 0 4-4c0-4.5-4-8.2-9-8.2z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/>', menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   clip: '<path d="m20.5 11.5-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>', send: '<path d="M21.5 2.5 10.8 13.2M21.5 2.5l-7 19-3.7-8.3-8.3-3.7z"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', circle: '<circle cx="12" cy="12" r="8.5"/>', dashed: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="3 3.3"/>',
   sparkles: '<path d="M12 3.5 13.8 8.2 18.5 10 13.8 11.8 12 16.5 10.2 11.8 5.5 10 10.2 8.2z"/><path d="m18.5 15.5.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
@@ -990,9 +1015,57 @@ async function addImages(files, target, render) {
   }
   render();
 }
+// ---------- files (any type) ----------
+const MAX_ATTACH = 10, MAX_FILE = 100 * 1048576;
+const sizeTxt = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const extOf = (n) => (/\.([a-z0-9]{1,10})$/i.exec(n || '') || [])[1]?.toLowerCase() || '';
+const TEXT_EXTS = new Set('md markdown txt text log csv tsv json jsonc yaml yml toml ini cfg xml html css js mjs ts tsx jsx lua luau py rb go rs java cs c h cpp sh ps1 bat sql gltf obj mtl rbxmx rbxlx glsl hlsl shader srt vtt diff patch'.split(' '));
+function fileIcon(f) {
+  const m = f.mime || '', e = extOf(f.name || f.id);
+  if (m.startsWith('video/')) return 'film';
+  if (m.startsWith('audio/')) return 'music';
+  if (m.startsWith('model/') || ['glb', 'gltf', 'fbx', 'obj', 'blend', 'rbxm', 'rbxl'].includes(e)) return 'cube';
+  if (m.startsWith('image/')) return 'image';
+  return 'doc';
+}
+// Non-picture files upload as soon as they are added (POST /api/upload, raw body), so sending is instant.
+function uploadPending(item, file, render) {
+  item.p = new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload?name=' + encodeURIComponent(item.name));
+    for (const [k, v] of Object.entries(AUTH)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) { item.pct = Math.round((e.loaded / e.total) * 100); render(); } };
+    xhr.onload = () => {
+      let d = {}; try { d = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 401 && d.login) toLogin();
+      if (xhr.status >= 200 && xhr.status < 300) { item.id = d.id; item.mime = d.mime; item.pct = 100; render(); resolve(item); }
+      else { item.err = d.error || xhr.statusText || 'Upload failed'; render(); reject(new Error(`${item.name}: ${item.err}`)); }
+    };
+    xhr.onerror = () => { item.err = 'Upload failed'; render(); reject(new Error(`${item.name}: upload failed`)); };
+    xhr.send(file);
+  });
+  item.p.catch(() => {});
+}
+async function addFiles(files, target, render) {
+  for (const f of files) {
+    if (target.length >= MAX_ATTACH) { showError(`At most ${MAX_ATTACH} files per message`); break; }
+    if (/^image\/(png|jpeg|gif|webp)$/.test(f.type) && f.size <= 25 * 1048576) {
+      try { target.push(await prepareImage(f)); } catch (e) { showError(e); }
+      continue;
+    }
+    if (f.size > MAX_FILE) { showError(`${f.name}: files can be up to ${MAX_FILE / 1048576} MB`); continue; }
+    if (!f.size) { showError(`${f.name}: the file is empty`); continue; }
+    const item = { kind: 'file', name: f.name || 'file', size: f.size, mime: f.type || '', pct: 0 };
+    target.push(item);
+    uploadPending(item, f, render);
+  }
+  render();
+}
 function thumbs(list, el, onRemove) {
-  el.innerHTML = list.map((p, i) => `<div class="thumb"><img src="${p.url}" alt=""><button type="button" data-rm="${i}" title="Remove">${icon('x')}</button></div>`).join('');
-  el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { URL.revokeObjectURL(list[+b.dataset.rm].url); list.splice(+b.dataset.rm, 1); onRemove(); }));
+  el.innerHTML = list.map((p, i) => p.kind === 'file'
+    ? `<div class="thumb file ${p.err ? 'bad' : p.id ? '' : 'up'}" title="${esc(p.name)}"><span class="fi">${icon(fileIcon(p))}</span><span class="ft"><b>${esc(p.name)}</b><span>${p.err ? esc(p.err) : p.id ? sizeTxt(p.size) : `uploading ${p.pct || 0}%`}</span></span><button type="button" data-rm="${i}" title="Remove">${icon('x')}</button></div>`
+    : `<div class="thumb"><img src="${p.url}" alt=""><button type="button" data-rm="${i}" title="Remove">${icon('x')}</button></div>`).join('');
+  el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { const it = list[+b.dataset.rm]; if (it.url) URL.revokeObjectURL(it.url); list.splice(+b.dataset.rm, 1); onRemove(); }));
 }
 const renderPending = () => thumbs(pending, $('#pending'), renderPending);
 const renderWsPending = () => thumbs(wsPending, $('#wsPending'), renderWsPending);
@@ -1086,14 +1159,28 @@ const ownerTag = (n) => (isOwner(n) ? '<span class="tag owner" title="Owns this 
 // Before the hub's state arrives S.users is unknown: don't claim everyone's messages as yours then.
 function isMine(m) { return !m.via && (m.from === S.human || (m.human && S.users === false)); }
 function mentionsMe(m) { return !isMine(m) && (m.to === S.human || m.mentions?.includes(S.human) || (m.mentions?.includes('everyone') && false)); }
+const isPic = (f) => /^image\/(png|jpeg|gif|webp)$/.test(f.mime || '') && /\.(png|jpg|gif|webp)$/.test(f.id);
+const fileHref = (f, dl) => fileUrl(f.id) + (fileUrl(f.id).includes('?') ? '&' : '?') + 'n=' + encodeURIComponent(f.name || f.id) + (dl ? '&dl=1' : '');
+// A non-picture attachment: video and audio play in place, text files get a preview, everything has open + download.
+function fileHtml(f) {
+  const m = f.mime || '', e = extOf(f.id);
+  const media = m.startsWith('video/') && e !== 'mkv' && e !== 'avi' ? `<video src="${fileUrl(f.id)}" controls preload="metadata" playsinline></video>`
+    : m.startsWith('audio/') ? `<audio src="${fileUrl(f.id)}" controls preload="metadata"></audio>` : '';
+  const text = TEXT_EXTS.has(e) && f.size <= 512 * 1024;
+  const card = `<div class="fcard"><span class="fi">${icon(fileIcon(f))}</span><span class="ft"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${sizeTxt(f.size || 0)} · ${esc(e || (m.split('/')[1] || 'file'))}</span></span><span class="fa">${text ? `<a href="#" data-fprev="${esc(f.id)}" title="Show / hide the text">${icon('eye')}</a>` : ''}<a href="${fileHref(f)}" target="_blank" rel="noopener" title="Open">${icon('external')}</a><a href="${fileHref(f, true)}" download="${esc(f.name)}" title="Download">${icon('download')}</a></span></div>`;
+  return `<div class="fwrap">${media}${card}</div>`;
+}
 function attHtml(m) {
-  const a = m.attachments || [];
-  if (!a.length) return '';
+  const all = m.attachments || [];
+  if (!all.length) return '';
+  const files = all.filter((f) => !isPic(f)), a = all.filter(isPic);
+  const fh = files.length ? `<div class="atts">${files.map(fileHtml).join('')}</div>` : '';
+  if (!a.length) return fh;
   if (a.length === 1) {
     const f = a[0];
-    return `<div class="atts"><div class="media"><img src="${fileUrl(f.id)}" alt="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy"><div class="info">${icon('image')}<b>${esc(f.name.replace(/\.[a-z0-9]+$/i, ''))}</b><span>${(f.size / 1024).toFixed(0)} KB · ${esc((f.mime || '').replace('image/', ''))}</span></div></div></div>`;
+    return `<div class="atts"><div class="media"><img src="${fileUrl(f.id)}" alt="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy"><div class="info">${icon('image')}<b>${esc(f.name.replace(/\.[a-z0-9]+$/i, ''))}</b><span>${(f.size / 1024).toFixed(0)} KB · ${esc((f.mime || '').replace('image/', ''))}</span></div></div></div>` + fh;
   }
-  return `<div class="atts many">${a.map((f) => `<img src="${fileUrl(f.id)}" alt="${esc(f.name)}" title="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy">`).join('')}</div>`;
+  return `<div class="atts many">${a.map((f) => `<img src="${fileUrl(f.id)}" alt="${esc(f.name)}" title="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy">`).join('')}</div>` + fh;
 }
 function msgHtml(m, prev) {
   let sep = '';
@@ -1717,21 +1804,19 @@ input.addEventListener('keydown', (e) => {
   if (send && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
 });
 input.addEventListener('paste', (e) => {
-  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
-  if (files.length) { e.preventDefault(); addImages(files, pending, renderPending); }
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); addFiles(files, pending, renderPending); }
 });
 $('#attach').onclick = () => $('#file').click();
 $('#atBtn').onclick = () => { const v = input.value; input.value = v + (v && !v.endsWith(' ') ? ' @' : '@'); input.focus(); input.selectionStart = input.selectionEnd = input.value.length; renderSuggest(); };
-$('#file').onchange = (e) => { addImages([...e.target.files], pending, renderPending); e.target.value = ''; };
+$('#file').onchange = (e) => { addFiles([...e.target.files], pending, renderPending); e.target.value = ''; };
 const mainEl = $('#chat');
 mainEl.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); mainEl.classList.add('dragging'); } });
 mainEl.addEventListener('dragleave', (e) => { if (!mainEl.contains(e.relatedTarget)) mainEl.classList.remove('dragging'); });
 mainEl.addEventListener('drop', async (e) => {
   e.preventDefault(); mainEl.classList.remove('dragging');
-  const files = [...e.dataTransfer.files];
-  addImages(files.filter((f) => f.type.startsWith('image/')), pending, renderPending);
-  const vid = files.find((f) => f.type.startsWith('video/'));
-  if (vid && await ask({ title: 'Use as background?', text: `Play <b>${esc(vid.name)}</b> as a looping, muted background behind the chat. You can change it in Settings → Appearance.`, ok: 'Set background' })) uploadBackground(vid);
+  // Every dropped file is attached (videos too: set a background in Settings → Appearance).
+  addFiles([...e.dataTransfer.files], pending, renderPending);
 });
 
 function setReply(m) {
@@ -1776,11 +1861,19 @@ $('#composer').addEventListener('submit', async (e) => {
   if (replyTo) text = `> **@${replyTo.from}:** ${replyTo.text.split('\n').slice(0, 3).join(' ').slice(0, 220)}\n\n${text.includes('@' + replyTo.from) ? '' : '@' + replyTo.from + ' '}${text}`;
   const p = dmParties(current);
   const to = p && p.includes(S.human) ? p.find((x) => x !== S.human) : undefined;
-  const images = pending.map(({ name, data }) => ({ name, data }));
+  // Files still uploading: wait for them (a failed one stays in the composer to remove or retry).
+  const ups = pending.filter((x) => x.kind === 'file');
+  if (ups.some((x) => !x.id)) {
+    if (ups.some((x) => x.err)) return showError('A file failed to upload: remove it (×) and add it again');
+    toast('Waiting for the upload to finish…');
+    try { await Promise.all(ups.map((x) => x.p)); } catch (err) { return showError(err); }
+  }
+  const images = pending.filter((x) => x.kind !== 'file').map(({ name, data }) => ({ name, data }));
+  const files = ups.map(({ id, name }) => ({ id, name }));
   const keep = pending, keepText = input.value, keepReply = replyTo;
   input.value = ''; pending = []; autosize(); renderSuggest(); renderPending(); clearReply(); saveDraft();
   const sb = $('#sendBtn'); sb.classList.remove('flying'); void sb.offsetWidth; sb.classList.add('flying');
-  try { await api('/api/messages', { room: current, text, to, images }); keep.forEach((x) => URL.revokeObjectURL(x.url)); }
+  try { await api('/api/messages', { room: current, text, to, images, files }); keep.forEach((x) => x.url && URL.revokeObjectURL(x.url)); }
   catch (err) { input.value = keepText; pending = keep; renderPending(); if (keepReply) setReply(keepReply); showError(err); }
 });
 
@@ -2103,7 +2196,7 @@ async function joinShared() {
 async function exportRoom() {
   try {
     const msgs = await api(`/api/messages?room=${encodeURIComponent(current)}&limit=1000`);
-    const md = `# ${roomLabel(current)}\n\n` + msgs.map((m) => m.kind === 'system' ? `> _${m.text}_` : `**${m.from}** · ${new Date(m.ts).toLocaleString()}\n\n${m.text}${(m.attachments || []).map((a) => `\n\n![${a.name}](${location.origin}/files/${a.id})`).join('')}`).join('\n\n---\n\n');
+    const md = `# ${roomLabel(current)}\n\n` + msgs.map((m) => m.kind === 'system' ? `> _${m.text}_` : `**${m.from}** · ${new Date(m.ts).toLocaleString()}\n\n${m.text}${(m.attachments || []).map((a) => `\n\n${isPic(a) ? '!' : ''}[${a.name}](${location.origin}/files/${a.id})`).join('')}`).join('\n\n---\n\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
     a.download = `crosstalk-${current.replace(/[^\w.-]+/g, '_')}-${new Date().toISOString().slice(0, 10)}.md`;
@@ -2115,8 +2208,25 @@ async function clearRoom() {
   if (v) api('/api/admin/rooms/clear', { room: current }).then((r) => toast(`Deleted ${r.deleted} messages`, 'ok')).catch(showError);
 }
 
+// The text of an attached note / code file, shown under its card.
+async function toggleFilePreview(btn) {
+  const wrap = btn.closest('.fwrap');
+  const open = wrap.querySelector('.fprev');
+  if (open) return open.remove();
+  try {
+    const r = await fetch(fileUrl(btn.dataset.fprev), { headers: AUTH });
+    if (!r.ok) throw new Error(r.status === 404 ? 'That file is no longer on the hub' : r.statusText);
+    const pre = document.createElement('pre');
+    pre.className = 'fprev';
+    pre.textContent = await r.text();
+    wrap.appendChild(pre);
+  } catch (err) { showError(err); }
+}
+
 // message hover tools + misc clicks
 document.addEventListener('click', async (e) => {
+  const fp = e.target.closest('[data-fprev]');
+  if (fp) { e.preventDefault(); toggleFilePreview(fp); return; }
   const t = e.target.closest('[data-room],[data-dm],[data-at],[data-complete],[data-note],[data-zoom],[data-act],[data-ptab],[data-panelact],[data-tact],[data-copycode],[data-task]');
   if (!t) return;
   if (t.dataset.room) switchRoom(t.dataset.room);
@@ -2173,7 +2283,7 @@ $('#pbody').addEventListener('click', (e) => { if (e.target.closest('#newNote'))
 // ---------- lightbox ----------
 let lbList = [], lbIdx = 0;
 function openLightbox(id) {
-  lbList = (cache.get(current) || []).flatMap((m) => (m.attachments || []).map((a) => ({ ...a, from: m.from })));
+  lbList = (cache.get(current) || []).flatMap((m) => (m.attachments || []).filter(isPic).map((a) => ({ ...a, from: m.from })));
   lbIdx = Math.max(0, lbList.findIndex((a) => a.id === id));
   showLb(); $('#lightbox').showModal();
 }
