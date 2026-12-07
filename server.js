@@ -165,15 +165,27 @@ function agentBrand(a, owner) {
   const base = a.name.endsWith('-' + owner) ? a.name.slice(0, -owner.length - 1) : a.name;
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
-// Agents a person must not see: everyone else's own agents.
+// The hub's own bots (@claude, @gpt) run on the hub owner's Claude Code / Codex sign-ins, so on a hub with
+// accounts they count as the owner's: hidden from everyone else unless the owner shares them.
+const isHubBot = (n) => USERS_MODE && Boolean(bots.bots.get(n)) && !bots.bots.get(n).owner;
+const sharedTo = (n) => (isHubBot(n) ? userBots.hubShared(n) : userBots?.sharedWith(n) ?? []);
+// Agents a person must not see: everyone else's own agents, and the hub bots unless shared with them.
 const hiddenFrom = (viewerName) => {
   const out = new Set();
   if (!USERS_MODE) return out;
-  for (const a of store.listAgents()) {
-    const o = a.kind === 'human' ? null : agentOwner(a.name);
-    if (o && o !== viewerName && !userBots?.sharedWith(a.name).includes(viewerName)) out.add(a.name);
+  const names = new Set([...store.listAgents().filter((a) => a.kind !== 'human').map((a) => a.name), ...bots.bots.keys()]);
+  for (const n of names) {
+    if (isPerson(n)) continue;
+    const o = agentOwner(n) ?? (isHubBot(n) ? HUMAN : null);
+    if (o && o !== viewerName && !sharedTo(n).includes(viewerName)) out.add(n);
   }
   return out;
+};
+// Who a hub bot answers: the owner, people it's shared with, and agents of theirs (or agents nobody owns).
+bots.mayUse = (bot, from) => {
+  if (!USERS_MODE) return true;
+  const who = isPerson(from) ? from : agentOwner(from);
+  return !who || who === HUMAN || userBots.hubShared(bot).includes(who);
 };
 bots.canSee = (name, room) => canSeeRoom({ name }, room);
 store.ownerOf = (n) => agentOwner(n);
@@ -261,13 +273,15 @@ const snapshot = (viewer = null) => {
     const hide = hiddenFrom(viewer.name);
     out.agents = base.agents.filter((a) => !hide.has(a.name)).map((a) => {
       const o = a.kind === 'human' ? null : agentOwner(a.name);
-      if (!o) return a;
+      if (!o) return isHubBot(a.name) && viewer.name !== HUMAN ? { ...a, sharedBy: HUMAN } : a;
       // A person's agent is labelled by owner and AI ("@k's Claude") unless its profile has a display name.
       const tagged = { ...a, owner: o, brand: agentBrand(a, o) };
       return o === viewer.name ? { ...tagged, mine: true } : { ...tagged, sharedBy: o };
     });
     out.bots = base.bots.filter((b) => !hide.has(b.name));
     out.mybots = userBots.list(viewer.name);
+    // The hub owner shares the hub bots from the same Share buttons.
+    out.hubbots = viewer.name === HUMAN ? [...bots.bots.values()].filter((b) => !b.owner).map((b) => ({ name: b.name, kind: 'hub', label: `Hub bot (${b.provider})`, provider: b.provider, shared: userBots.hubShared(b.name), status: b.status })) : [];
     out.botKinds = Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, { label: v.label, model: v.model, keyHint: v.keyHint, custom: Boolean(v.custom), cli: Boolean(v.cli), risky: Boolean(v.risky), pc: Boolean(v.pc) }]));
     out.botSettings = userBots.settings;
     out.mysignins = accounts.info(viewer.name);
@@ -1062,6 +1076,7 @@ async function handleApi(req, res, url, me) {
           rounds: body.rounds,
           synthesizer: body.synthesizer,
           save: body.save !== false,
+          asker: ME,
         });
       } catch (e) {
         throw httpError(400, e.message);
@@ -1187,7 +1202,7 @@ async function handleApi(req, res, url, me) {
     }
     case '/api/plan':
       try {
-        bots.planWork({ room: normRoom(body.room) || 'general', goal: body.goal, lead: body.lead, team: Array.isArray(body.team) ? body.team : [] });
+        bots.planWork({ room: normRoom(body.room) || 'general', goal: body.goal, lead: body.lead, team: Array.isArray(body.team) ? body.team : [], asker: ME });
       } catch (e) {
         throw httpError(400, e.message);
       }
@@ -1250,6 +1265,12 @@ async function handleApi(req, res, url, me) {
       }
       if (body.action === 'share') {
         const name = cleanName(body.name);
+        if (isHubBot(name)) {
+          if (!isOwner) throw httpError(403, 'Only the hub owner can share the hub bots');
+          const shared = try400(() => userBots.shareHub(ME, name, body.people, (n) => users.has(n)));
+          broadcastState();
+          return send(res, 200, { ok: true, shared, pcTools: [] });
+        }
         const e = userBots.list(ME).find((b) => b.name === name);
         if (!e) throw httpError(400, `You have no AI agent named @${name}`);
         // Codex can read files on the server: a member shares one only when the owner allows Codex for members;

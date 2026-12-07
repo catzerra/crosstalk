@@ -1609,13 +1609,13 @@ function usageSummary(list) {
 function panelAgents() {
   const list = S.agents.filter((a) => a.kind !== 'human');
   if (!list.length) return '<div class="ph">Agents</div><div class="hint">No agents yet. Add bots in Admin → Config, or connect an MCP agent.</div>';
-  const mine = new Map((S.mybots || []).map((b) => [b.name, b]));
+  const mine = new Map(shareable().map((b) => [b.name, b]));
   const umax = Math.max(1, ...list.map((a) => tokOf(a.usage?.today)));
   return '<div class="ph">Agents</div>' + usageSummary(list) + accountsSummary() + list.map((a) => {
     const bot = botOf(a.name);
     const dot = a.kind === 'bot' ? (a.status === 'ready' ? 'on' : a.status === 'disabled' ? '' : 'warn') : a.listening ? 'listen' : a.online ? 'on' : '';
     const state = a.kind === 'bot' ? (a.status === 'ready' ? `${bot?.provider ?? ''}${bot?.model ? ' · ' + bot.model : ''}` : a.status) : (a.listening ? 'listening' : a.online ? 'online' : 'offline · ' + ago(a.lastSeen)) + (a.client ? ' · ' + a.client : '');
-    const access = a.kind === 'bot' && a.owner ? `answers @${a.owner}${a.mine ? ' and people you share it with' : ' and people it is shared with'} when they @mention or DM it` : a.kind === 'bot' ? 'sees every room' : a.workspace ? `full access: ${a.workspace}` : 'all rooms + own DMs';
+    const access = a.kind === 'bot' && a.owner ? `answers @${a.owner}${a.mine ? ' and people you share it with' : ' and people it is shared with'} when they @mention or DM it` : a.kind === 'bot' ? (S.users ? (a.sharedBy ? `hub bot on @${a.sharedBy}'s sign-ins, shared with you` : 'sees every room · only you and people you share it with see it and can use it') : 'sees every room') : a.workspace ? `full access: ${a.workspace}` : 'all rooms + own DMs';
     const mode = bot && bot.status === 'ready' ? `<select data-mode="${esc(a.name)}" title="When does this bot reply?"><option value="mention" ${bot.reply === 'mention' ? 'selected' : ''}>Replies when @mentioned</option><option value="all" ${bot.reply === 'all' ? 'selected' : ''}>Replies to everything</option></select>` : '';
     const ast = agentStatus(a);
     return `<div class="agent ${ast[0] === 'live' ? 'live' : ''}"><span data-prof="${esc(a.name)}" title="View profile">${avatar(a.name)}</span><div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${dot}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(cardName(a))}</span>${a.kind === 'human' ? ownerTag(a.name) || '<span class="tag">person</span>' : `<span class="tag">${a.kind === 'bot' ? 'bot' : 'agent'}</span>`}${agentPill(a, ast)}</div>
@@ -1625,13 +1625,15 @@ function panelAgents() {
   }).join('');
 }
 // Everyone on the hub: people who have been here (S.agents) plus accounts that haven't opened it yet (S.roles).
+// AI agents you can share: your own, plus the hub bots when you are the hub owner.
+const shareable = () => [...(S.mybots || []), ...(S.hubbots || [])];
 function people() {
   const seen = new Map(S.agents.filter((a) => a.kind === 'human').map((a) => [a.name, a]));
   for (const n of Object.keys(S.users ? S.roles || {} : {})) if (!seen.has(n)) seen.set(n, { name: n, kind: 'human', online: false });
   return [...seen.values()].sort((x, y) => (y.name === S.human) - (x.name === S.human) || (y.online ? 1 : 0) - (x.online ? 1 : 0) || x.name.localeCompare(y.name));
 }
 function panelUsers() {
-  const list = people(), mine = S.mybots || [];
+  const list = people(), mine = shareable();
   if (!list.length) return '<div class="ph">Users</div><div class="hint">Nobody here yet. Invite people from Settings.</div>';
   return '<div class="ph">Users</div>' + (mine.length ? '<div class="hint" style="margin-bottom:10px"><b>Share AI</b> lets a person use one of your AI agents, on your plan.</div>' : '') + list.map((a) => {
     const me = a.name === S.human, st = a.online ? 'online' : a.lastSeen ? 'offline · ' + ago(a.lastSeen) : 'not joined yet';
@@ -1645,7 +1647,7 @@ function panelUsers() {
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-share-to]');
   if (!b) return;
-  const who = b.dataset.shareTo, mine = S.mybots || [];
+  const who = b.dataset.shareTo, mine = shareable();
   try {
     const v = await ask({ title: `Share an AI with @${who}`, text: `@${esc(who)} can use the AI agents you set to Shared: in their own DM with it, or by @mentioning it in a room. It runs on <b>your</b> API key or sign-ins. They don't get your key or your chats, and get your PC tools only if you turn them on (Settings → AI agents → Share).`,
       fields: mine.map((x) => ({ label: '@' + x.name, type: 'select', value: (x.shared || []).includes(who) ? 'yes' : 'no', options: [['no', 'Not shared'], ['yes', 'Shared with @' + who]] })), ok: 'Save' });
@@ -2356,6 +2358,7 @@ function agentsTab() {
     : 'Calls the provider\'s API directly.';
   return `<h3>AI agents</h3><div class="hint" style="margin-bottom:12px">Your own AI agents on this hub. <b>Only you</b> (and people you <b>Share</b> them with) see them and talk to them: in a direct message, or by @mentioning them in a room. Nobody else can, admins included. They use <b>your</b> API key or <b>your</b> sign-ins, so they run on your plan. Keys are stored encrypted and never shown again.</div>
     ${rows}
+    ${(S.hubbots || []).length ? `<h3 style="margin-top:18px">Hub bots</h3><div class="hint" style="margin-bottom:6px">They run on <b>your</b> Claude Code / Codex sign-ins, so they are yours: nobody else on the hub sees them or can use them unless you share them.</div>${S.hubbots.map((b) => `<div class="setrow"><div class="l"><b>${esc(displayName(b.name))} ${statusTag(b.status)}</b><span>@${esc(b.name)} · ${esc(b.provider)}${b.shared?.length ? '<br>Shared with ' + b.shared.map((p) => '@' + esc(p)).join(', ') : ' · only you'}</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm primary" data-mybot-chat="${esc(b.name)}">${icon('chat')}Chat</button><button type="button" class="btn sm" data-mybot-share="${esc(b.name)}" title="Let other people on this hub use it">${icon('user')}Share</button></div></div>`).join('')}` : ''}
     <h3 style="margin-top:22px">PC tools</h3>
     <div class="hint" style="margin-bottom:8px">Your <b>Claude Code</b> agents can use programs on your own PC, such as Blender, Roblox Studio and Astralis, while <b>Crosstalk Desktop</b> is open there and sharing them (tray icon → PC tools). Only your agents can, nobody else's, and only in DMs, never in rooms. People you share an agent with get none of them unless you turn some on in its <b>Share</b> dialog (then only in their own DM with it). You pick what is shared on the PC and can turn it off any time.</div>
     ${pc.devices.length
@@ -2385,12 +2388,13 @@ document.addEventListener('click', async (e) => {
   const chat = e.target.closest('[data-mybot-chat]'), rm = e.target.closest('[data-mybot-remove]'), sh = e.target.closest('[data-mybot-share]');
   try {
     if (sh) {
-      const name = sh.dataset.mybotShare, b = (S.mybots || []).find((x) => x.name === name);
+      const name = sh.dataset.mybotShare, b = shareable().find((x) => x.name === name);
       const people = Object.keys(S.roles || {}).filter((n) => n !== S.human).sort();
       // Your PC tools (Crosstalk Desktop) they may use through it: only Claude Code / Codex agents can.
       const cli = Boolean(b && ['claude-code', 'codex'].includes(b.kind));
       const pcList = cli ? [...new Set([...(S.mypc?.devices || []).flatMap((d) => d.connectors.filter((c) => c.tools).map((c) => c.name)), ...(b.guestPc || [])])] : [];
-      const pcText = b?.kind === 'mnemos' ? 'It runs <b>Mnemos on your PC</b> on <b>your Mnemos plan</b>, so their use counts against it. For them Mnemos is always read-only: it can look at files in its folder on your PC but never change them. It answers only while Crosstalk Desktop is open on your PC with Mnemos on.'
+      const pcText = b?.kind === 'hub' ? "It is one of the hub's bots, running on your own Claude Code / Codex sign-in. They don't get your PC tools through it."
+        : b?.kind === 'mnemos' ? 'It runs <b>Mnemos on your PC</b> on <b>your Mnemos plan</b>, so their use counts against it. For them Mnemos is always read-only: it can look at files in its folder on your PC but never change them. It answers only while Crosstalk Desktop is open on your PC with Mnemos on.'
         : !cli ? "They don't get your PC tools (only Claude Code and Codex agents can use those)."
         : pcList.length ? 'Below, pick which of your <b>PC tools</b> (Blender, Roblox Studio, Astralis…) they may use through it. They work only in <b>their own DM</b> with it, never in rooms, and only while Crosstalk Desktop is open and sharing them. They act on your real programs and files, so turn on only what you trust them with. Their calls show in your PC tools window as "(for @name)".'
         : 'To let them use your PC tools too (Blender, Roblox Studio, Astralis…), open Crosstalk Desktop and share them (tray icon → PC tools), then open Share again.';

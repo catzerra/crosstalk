@@ -254,12 +254,27 @@ try {
   const echoed = async () => (await bob.req('/api/messages?room=secret-plans')).data.some((x) => x.from === 'echo1');
   assert.equal(await echoed(), false);
   assert.equal((await bob.req('/api/rooms/access', { room: 'secret-plans', private: true, members: ['carol', 'echo1'] })).status, 200);
+  // Hub bots run on the hub owner's sign-ins: bob can't see or use echo1 until the owner shares it with him.
+  const bobSees = async () => (await bob.req('/api/state')).data.agents.some((a) => a.name === 'echo1');
+  assert.equal(await bobSees(), false);
+  assert.equal((await bob.req('/api/state')).data.bots.some((b) => b.name === 'echo1'), false);
+  assert.equal((await bob.req('/api/messages', { room: 'dm:bob+echo1', text: 'hi' })).status, 403);
+  assert.equal((await bob.req('/api/mybots', { action: 'share', name: 'echo1', people: ['bob'] })).status, 403);
+  await bob.req('/api/messages', { room: 'secret-plans', text: '@echo1 now?' });
+  await sleep(600);
+  assert.equal(await echoed(), false);
+  assert.ok((await owner.req('/api/state')).data.hubbots.some((b) => b.name === 'echo1'));
+  assert.deepEqual((await owner.req('/api/mybots', { action: 'share', name: 'echo1', people: ['bob'] })).data.shared, ['bob']);
+  assert.equal(await bobSees(), true);
+  assert.equal((await bob.req('/api/state')).data.agents.find((a) => a.name === 'echo1').sharedBy, 'owner');
+  assert.equal((await carol.req('/api/state')).data.agents.some((a) => a.name === 'echo1'), false);
   await bob.req('/api/messages', { room: 'secret-plans', text: '@echo1 now?' });
   for (let i = 0; i < 30 && !(await echoed()); i++) await sleep(100);
   assert.equal(await echoed(), true);
   assert.equal((await carol.req('/api/rooms/leave', { room: 'secret-plans' })).status, 200);
   assert.equal((await carol.req('/api/messages?room=secret-plans')).status, 403);
   ok('private rooms: only the owner and their list see them (not admins); bots answer only when listed; leaving works');
+  ok("hub bots are the hub owner's: hidden from others and deaf to them until shared");
 
   // Shared channels: only their list sees the channel and every room in it; they can add rooms, not manage it.
   assert.equal((await bob.req('/api/channels', { action: 'access', id: bobChan.id, private: true, members: ['carol'] })).status, 200);
