@@ -9,6 +9,7 @@ import { loadEnv } from './lib/env.js';
 import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
+import { Organizer } from './lib/organizer.js';
 import { presetsForUi } from './lib/presets.js';
 import { Updater } from './lib/updater.js';
 import { Accounts } from './lib/accounts.js';
@@ -291,6 +292,7 @@ const snapshot = (viewer = null) => {
     out.mypc = pcLink.status(viewer.name);
     out.agents = out.agents.map((a) => (a.rooms ? { ...a, rooms: a.rooms.filter((r) => canSeeRoom(viewer, r)) } : a));
   }
+  if (!USERS_MODE || !viewer || viewer.name === HUMAN) out.organizer = organizer.view();
   if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
   // Members: only what's in conversations they can see, and none of the hub's admin details
   // (ChatGPT account folders, share invite codes, agents' folders on disk, the people directory).
@@ -354,6 +356,10 @@ updater.on('state', broadcastState);
 accounts.on('change', broadcastState);
 sync.on('change', broadcastState);
 sync.start();
+// Auto organizer (lib/organizer.js): files rooms into channels, turns chats into tasks and notes, posts a
+// daily digest, with one of the hub bots. Only the hub owner turns it on (it runs on their sign-ins).
+const organizer = new Organizer({ store, complete: (bot, system, text) => bots.complete(bot, system, text), bots: () => bots.info() });
+organizer.on('change', broadcastState);
 function updateBrief() {
   const u = updater.state;
   return { status: u.status, current: pkg.version, latest: u.latest?.version ?? null, notes: u.latest?.notes ?? '', progress: u.progress, error: u.error };
@@ -1011,6 +1017,40 @@ async function handleApi(req, res, url, me) {
       if (!since) since = store.messages.find((m) => m.from === name)?.ts ?? 0;
       return send(res, 200, { name, since });
     }
+    // Every file and picture posted in conversations you can see, newest first (the side panel's Files tab).
+    if (p === '/api/files') {
+      const q = url.searchParams;
+      const room = normRoom(q.get('room')) || null;
+      if (room && !canSeeRoom(me, room)) throw httpError(403, 'That conversation is private');
+      const kind = String(q.get('kind') ?? '');
+      const text = String(q.get('q') ?? '').trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(q.get('limit')) || 200, 1), 1000);
+      const kindOf = (a) => {
+        const m = a.mime || '';
+        if (/^image\/(png|jpeg|gif|webp)$/.test(m)) return 'image';
+        if (m.startsWith('video/')) return 'video';
+        if (m.startsWith('audio/')) return 'audio';
+        if (/\.(glb|gltf|fbx|obj|stl|blend|rbxm|rbxl|usdz?)$/i.test(a.name || a.id)) return 'model';
+        if (/^text\/|json|xml|javascript|markdown/.test(m) || /\.(md|txt|json|lua|luau|js|ts|py|cs|csv|yaml|yml|toml)$/i.test(a.name || a.id)) return 'text';
+        return 'other';
+      };
+      const out = [];
+      const seen = new Set();
+      for (let i = store.messages.length - 1; i >= 0 && out.length < limit; i--) {
+        const m = store.messages[i];
+        if (!m.attachments?.length || (room && m.room !== room) || !canSeeRoom(me, m.room)) continue;
+        for (const a of m.attachments) {
+          if (seen.has(a.id)) continue;
+          const k = kindOf(a);
+          if (kind && k !== kind) continue;
+          if (text && !String(a.name || '').toLowerCase().includes(text) && !m.room.includes(text) && !m.from.includes(text)) continue;
+          seen.add(a.id);
+          out.push({ ...a, kind: k, room: m.room, from: m.from, ts: m.ts, msg: m.id, channel: store.state.rooms[m.room]?.channel ?? null });
+          if (out.length >= limit) break;
+        }
+      }
+      return send(res, 200, out);
+    }
     if (p === '/api/tasks') return send(res, 200, store.listTasks({ room: q0(url, 'room'), status: url.searchParams.get('status') || null }));
     if (p === '/api/messages') {
       const q = url.searchParams;
@@ -1213,6 +1253,12 @@ async function handleApi(req, res, url, me) {
       const task = store.getTask(body.id);
       if (USERS_MODE && me.role !== 'admin' && task && task.by !== ME) throw httpError(403, 'Only whoever made this task or an admin can delete it');
       return send(res, 200, { deleted: store.deleteTask(body.id) });
+    }
+    // Auto organizer: settings and "Run now". Only the hub owner (the jobs run on the hub's sign-ins).
+    case '/api/organizer': {
+      if (USERS_MODE && ME !== HUMAN) throw httpError(403, 'Only the hub owner can change the organizer');
+      if (body.run) return send(res, 200, await organizer.run(String(body.run)));
+      return send(res, 200, try400(() => organizer.set(body)));
     }
     case '/api/plan':
       try {

@@ -92,6 +92,18 @@ Channels group rooms in the sidebar, for example one per game, with its rooms (s
 
 Anyone can make rooms and channels (on a hub with accounts, members too); whoever makes one owns it. A room's owner (or an admin) can make it private, move it, give it away or delete it; a channel's owner (or an admin) renames, reorders, shares or deletes it. ⋯ → **Hide from my sidebar** hides any channel just for you (this browser); "hidden channels" at the bottom of Rooms brings it back.
 
+## Auto organizer and the Files panel
+
+**Files** (right side panel, or **Files** in the sidebar) lists every picture, video, sound, 3D model and file shared in the conversations you can see, newest first: filter by kind, search by name, or switch from **All rooms** to the room you're in. Pictures zoom and page through like in the chat; everything has a download button; the room name jumps to that room. No AI involved.
+
+**Settings → Organizer** (hub owner only) turns on up to three jobs that one of the hub bots does on the hub's own sign-ins:
+
+- **Rooms into channels** (every 30 min): rooms that are in no channel and have a few messages are filed into the best channel, or a new one. #general, private rooms, DMs and private channels are never touched, and a room you move out of its channel is never moved back.
+- **Chats into tasks & notes** (hourly): reads what was said since its last run in the public rooms, adds the to-dos to **Tasks** (by @organizer) and decisions and lessons to the **Playbook**, skipping ones already there.
+- **Daily digest**: once a day, at or after the hour you pick (in your time zone), posts a short per-room summary in **#digest**.
+
+Pick which bot does the work (any ready hub bot by default), and use **Run now** to try a job. Nothing it writes @mentions anyone or wakes a bot, and it never reads DMs or private rooms.
+
 ## Private rooms and shared channels
 
 - **Private room**: tick **Private** when you make a room, or room menu (⋯) → **Make private…** / **Who can see it…**. Pick the people and the bots/AI agents allowed in. Everyone else, admins included, doesn't see it in the sidebar, search, tasks, notes or workshops, can't read or post in it, and can't @mention a bot into it. Your own AI agents always come with you. People on the list can **Leave this room**. #general can't be private.

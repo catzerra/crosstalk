@@ -279,6 +279,31 @@ try {
   ok('private rooms: only the owner and their list see them (not admins); bots answer only when listed; leaving works');
   ok("hub bots are the hub owner's: hidden from others and deaf to them until shared");
 
+  // Files panel (GET /api/files): only files from conversations you can see. Organizer: the hub owner's only.
+  const up = async (who, name, body) => (await fetch(`${BASE}/api/upload?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { cookie: who.cookie }, body })).json();
+  const plan = await up(bob, 'plan.md', '# secret plan');
+  const pub = await up(bob, 'public.md', '# for all');
+  assert.equal((await bob.req('/api/messages', { room: 'secret-plans', text: 'the plan', files: [{ id: plan.id, name: 'plan.md' }] })).status, 200);
+  assert.equal((await bob.req('/api/messages', { room: 'general', text: 'for all', files: [{ id: pub.id, name: 'public.md' }] })).status, 200);
+  const names = async (who, qs = '') => (await who.req('/api/files' + qs)).data.map((f) => f.name);
+  assert.ok((await names(bob)).includes('plan.md'));
+  assert.ok(!(await names(owner)).includes('plan.md'));
+  assert.ok((await names(owner)).includes('public.md'));
+  assert.deepEqual(await names(bob, '?kind=text&q=plan'), ['plan.md']);
+  assert.equal((await owner.req('/api/files?room=secret-plans')).status, 403);
+  const gf = (await owner.req('/api/files?room=general')).data.find((f) => f.name === 'public.md');
+  assert.equal(gf.kind, 'text');
+  assert.equal(gf.from, 'bob');
+  ok('Files panel lists only files from conversations you can see, with kind and search filters');
+  assert.ok((await owner.req('/api/state')).data.organizer);
+  assert.equal((await bob.req('/api/state')).data.organizer, undefined);
+  assert.equal((await bob.req('/api/organizer', { jobs: { digest: true } })).status, 403);
+  assert.equal((await owner.req('/api/organizer', { digestHour: 30 })).status, 400);
+  const ov = await owner.req('/api/organizer', { digestHour: 7, tz: 'UTC' });
+  assert.equal(ov.status, 200);
+  assert.equal(ov.data.digestHour, 7);
+  ok('organizer settings: only the hub owner sees and changes them');
+
   // Shared channels: only their list sees the channel and every room in it; they can add rooms, not manage it.
   assert.equal((await bob.req('/api/channels', { action: 'access', id: bobChan.id, private: true, members: ['carol'] })).status, 200);
   assert.equal((await bob.req('/api/rooms', { name: 'inner', channel: bobChan.id })).status, 200);
