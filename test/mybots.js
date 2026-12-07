@@ -99,6 +99,9 @@ try {
     assert.equal(s.mybots.length, 0);
   }
   for (const s of [sb, sc, so]) assert.ok(!JSON.stringify(s).includes(SECRET));
+  const tag = sb.agents.find((a) => a.name === 'helper-bob');
+  assert.equal(tag.owner, 'bob');
+  assert.equal(tag.brand, 'Echo', "shown as @bob's Echo");
   ok('only the owner of the agent sees it; nobody (admins included) gets the key');
 
   // It answers Bob in his DM with it.

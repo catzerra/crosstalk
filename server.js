@@ -138,6 +138,16 @@ const pcLink = USERS_MODE ? new PcLink({ dataDir: DATA, version: pkg.version, on
 bots.pclink = pcLink;
 // An agent that belongs to one person: a bot they added, or an agent that joined with their agent key.
 const agentOwner = (n) => userBots?.ownerOf(n) ?? users?.agentOwner(n) ?? null;
+// The AI behind a person's agent: the kind of bot they added, or the app an agent with their key joined from.
+const CLIENT_BRANDS = [[/claude/i, 'Claude Code'], [/codex/i, 'Codex'], [/mnemos/i, 'Mnemos'], [/gemini/i, 'Gemini'], [/cursor/i, 'Cursor']];
+function agentBrand(a, owner) {
+  const b = userBots?.brandOf(a.name);
+  if (b) return b;
+  const hit = CLIENT_BRANDS.find(([re]) => re.test(a.client || '') || re.test(a.name));
+  if (hit) return hit[1];
+  const base = a.name.endsWith('-' + owner) ? a.name.slice(0, -owner.length - 1) : a.name;
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
 // Agents a person must not see: everyone else's own agents.
 const hiddenFrom = (viewerName) => {
   const out = new Set();
@@ -197,7 +207,10 @@ const snapshot = (viewer = null) => {
     const hide = hiddenFrom(viewer.name);
     out.agents = base.agents.filter((a) => !hide.has(a.name)).map((a) => {
       const o = a.kind === 'human' ? null : agentOwner(a.name);
-      return o === viewer.name ? { ...a, mine: true } : o ? { ...a, sharedBy: o } : a;
+      if (!o) return a;
+      // A person's agent is labelled by owner and AI ("@k's Claude") unless its profile has a display name.
+      const tagged = { ...a, owner: o, brand: agentBrand(a, o) };
+      return o === viewer.name ? { ...tagged, mine: true } : { ...tagged, sharedBy: o };
     });
     out.bots = base.bots.filter((b) => !hide.has(b.name));
     out.mybots = userBots.list(viewer.name);
