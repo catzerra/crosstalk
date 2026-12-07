@@ -134,6 +134,28 @@ try {
   assert.equal(desk.seen.at(-1).bot, 'claude-alice');
   ok('a tool call goes to Alice\'s PC and the answer comes back');
 
+  // Someone Alice shared her agent with (a guest turn): nothing unless she ticked connectors for guests,
+  // then only those, and their calls are labelled for her.
+  const asGuest = (pcOnly) => Object.create(alice, { guest: { value: 'carol', enumerable: true }, ...(pcOnly ? { pcOnly: { value: pcOnly, enumerable: true } } : {}) });
+  assert.equal(await link.claudeCode(asGuest()), null);
+  assert.equal(link.brief(asGuest()), '');
+  assert.equal(await link.claudeCode(asGuest([])), null);
+  const gConn = await link.claudeCode(asGuest(['roblox_studio', 'astralis']));
+  assert.deepEqual(gConn.names, ['roblox_studio']);
+  const gBrief = link.brief(asGuest(['roblox_studio']));
+  assert.match(gBrief, /roblox_studio/);
+  assert.doesNotMatch(gBrief, /blender/);
+  assert.match(gBrief, /@carol is asking now/);
+  const gCfg = JSON.parse(fs.readFileSync(gConn.file, 'utf8')).mcpServers;
+  assert.deepEqual(Object.keys(gCfg), ['pc_roblox_studio']);
+  const gCall = await rpc(gCfg.pc_roblox_studio.url, 'tools/call', { name: 'execute_luau', arguments: { code: 'print(1)' } });
+  assert.equal(textOf(gCall), 'ran roblox_studio.execute_luau');
+  assert.equal(desk.seen.at(-1).bot, 'claude-alice (for @carol)');
+  const gBlender = await rpc(gCfg.pc_roblox_studio.url.replace(/roblox_studio$/, 'blender'), 'tools/list', {});
+  assert.equal(gBlender.status, 404);
+  gConn.close();
+  ok('a guest turn gets only the PC connectors the owner ticked for guests');
+
   // Only tools the PC listed; only connectors in this session.
   const r2 = await rpc(url, 'tools/call', { name: 'delete_everything', arguments: {} });
   assert.equal(r2.body.result.isError, true);
