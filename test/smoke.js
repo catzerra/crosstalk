@@ -50,9 +50,10 @@ async function until(fn, ms = 5000) {
 class HttpAgent {
   id = 0;
   sid = null;
+  constructor(query = '') { this.query = query; }
   async rpc(method, params) {
     const notification = method.startsWith('notifications/');
-    const res = await fetch(`${BASE}/mcp`, {
+    const res = await fetch(`${BASE}/mcp${this.query}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(this.sid ? { 'mcp-session-id': this.sid } : {}) },
       body: JSON.stringify({ jsonrpc: '2.0', method, params, ...(notification ? {} : { id: ++this.id }) }),
@@ -124,6 +125,16 @@ try {
   assert.match(await alpha.call('register', { name: 'Alpha', description: 'test agent' }), /You are @alpha/);
   await assert.rejects(alpha.call('register', { name: 'echo1' }).then((t) => { if (/taken/.test(t)) throw new Error('taken'); }));
   ok('register (and reserved names refused)');
+
+  // Mnemos joins with ?agent=mnemos-x and then registers made-up names per chat: it keeps one card.
+  for (const made of ['mnemos', 'mnemos-veil-chat']) {
+    const m = new HttpAgent('?agent=mnemos-x');
+    await m.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mnemos', version: '1' } });
+    assert.match(await m.call('register', { name: made, chat: 'chat ' + made }), /You are @mnemos-x/);
+  }
+  const mn = (await fetch(`${BASE}/api/state`).then((r) => r.json())).agents.filter((a) => /mnemos/.test(a.name)).map((a) => a.name);
+  assert.deepEqual(mn, ['mnemos-x']);
+  ok('Mnemos keeps the name from its address (no duplicate cards)');
 
   bridge = new BridgeAgent('beta');
   const binit = await bridge.rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '1' } });

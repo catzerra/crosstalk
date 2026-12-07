@@ -618,6 +618,7 @@
       <div class="list" id="navList">
         <div class="item" data-ptab="playbook"><span class="ic" data-i="book"></span><span class="lbl">Playbook</span><span class="count" id="nbCount"></span></div>
         <div class="item" data-ptab="agents"><span class="ic" data-i="bot"></span><span class="lbl">Agents</span><span class="count" id="agCount"></span></div>
+        <div class="item" data-ptab="users"><span class="ic" data-i="user"></span><span class="lbl">Users</span><span class="count" id="usCount"></span></div>
         <div class="item" data-ptab="tasks"><span class="ic" data-i="tasks"></span><span class="lbl">Tasks</span><span class="count" id="tkCount"></span></div>
         <div class="item" data-ptab="workshop"><span class="ic" data-i="clapper"></span><span class="lbl">Workshop</span><span class="count" id="wsCount"></span></div>
       </div>
@@ -662,6 +663,7 @@
       <button class="ptab" data-ptab="workshop">Workshop</button>
       <button class="ptab" data-ptab="tasks">Tasks<span class="n" id="tkN"></span></button>
       <button class="ptab" data-ptab="agents">Agents</button>
+      <button class="ptab" data-ptab="users">Users</button>
       <button class="ptab" data-ptab="playbook">Playbook</button>
       <span class="grow"></span>
       <button class="icon-btn" id="panelClose" title="Close panel" data-i="x"></button>
@@ -834,7 +836,7 @@ document.getElementById('splash')?.addEventListener('click', () => { if (perform
 let pageStamp = '', reloadHinted = false; // version|username the page was loaded with
 let current = decodeURIComponent(location.hash.slice(1)) || localStorage.ctRoom || 'general';
 const QS = new URLSearchParams(location.search);
-let ptab = (['workshop', 'tasks', 'agents', 'playbook'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
+let ptab = (['workshop', 'tasks', 'agents', 'users', 'playbook'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
 const cache = new Map(), more = new Map(), unread = new Map(), typing = new Map();
 let pending = [], wsPending = [], editingNote = null, replyTo = null, tasksAll = false;
 
@@ -1029,8 +1031,10 @@ function renderSide() {
   glide(setHtml('#rooms', roomsHtml(rooms, item)));
   renderInvites();
   glide(setHtml('#dms', dms.map(item).join('') || '<div class="item muted">Click DM on an agent to start one</div>'));
-  const online = S.agents.filter((a) => a.name !== S.human && a.online).length;
-  $('#agCount').textContent = `${online}/${S.agents.filter((a) => a.name !== S.human).length}`;
+  const ais = S.agents.filter((a) => a.kind !== 'human');
+  $('#agCount').textContent = `${ais.filter((a) => a.online).length}/${ais.length}`;
+  const ppl = people();
+  $('#usCount').textContent = `${ppl.filter((a) => a.online).length}/${ppl.length}`;
   $('#nbCount').textContent = S.notes.length || '';
   const openTasks = S.tasks.filter((t) => t.status !== 'done').length;
   $('#tkCount').textContent = openTasks || ''; $('#tkN').textContent = openTasks || '';
@@ -1299,7 +1303,7 @@ function togglePanel(force) {
 function renderPanel() {
   $$('.ptab').forEach((b) => b.classList.toggle('on', b.dataset.ptab === ptab));
   const body = $('#pbody');
-  const html = ptab === 'tasks' ? panelTasks() : ptab === 'agents' ? panelAgents() : ptab === 'playbook' ? panelPlaybook() : panelWorkshop();
+  const html = ptab === 'tasks' ? panelTasks() : ptab === 'agents' ? panelAgents() : ptab === 'users' ? panelUsers() : ptab === 'playbook' ? panelPlaybook() : panelWorkshop();
   if (body._tab !== ptab) { body._tab = ptab; body._html = null; }
   setHtml(body, html);
 }
@@ -1602,8 +1606,9 @@ function usageSummary(list) {
     <div class="urank">${us.map(([a, u]) => `<div class="rw" title="${esc(usageTitle(u))}">${avatar(a.name, true)}<span class="nm">${esc(cardName(a))}</span>${usageMeter(u, max)}<span class="n">${u.limit ? u.limit.pct + '%' : (u.est ? '~' : '') + fmtN(tokOf(u.today))}</span></div>`).join('')}</div></div>`;
 }
 function panelAgents() {
-  const list = S.agents.filter((a) => a.name !== S.human);
+  const list = S.agents.filter((a) => a.kind !== 'human');
   if (!list.length) return '<div class="ph">Agents</div><div class="hint">No agents yet. Add bots in Admin → Config, or connect an MCP agent.</div>';
+  const mine = new Map((S.mybots || []).map((b) => [b.name, b]));
   const umax = Math.max(1, ...list.map((a) => tokOf(a.usage?.today)));
   return '<div class="ph">Agents</div>' + usageSummary(list) + accountsSummary() + list.map((a) => {
     const bot = botOf(a.name);
@@ -1613,11 +1618,48 @@ function panelAgents() {
     const mode = bot && bot.status === 'ready' ? `<select data-mode="${esc(a.name)}" title="When does this bot reply?"><option value="mention" ${bot.reply === 'mention' ? 'selected' : ''}>Replies when @mentioned</option><option value="all" ${bot.reply === 'all' ? 'selected' : ''}>Replies to everything</option></select>` : '';
     const ast = agentStatus(a);
     return `<div class="agent ${ast[0] === 'live' ? 'live' : ''}"><span data-prof="${esc(a.name)}" title="View profile">${avatar(a.name)}</span><div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${dot}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(cardName(a))}</span>${a.kind === 'human' ? ownerTag(a.name) || '<span class="tag">person</span>' : `<span class="tag">${a.kind === 'bot' ? 'bot' : 'agent'}</span>`}${agentPill(a, ast)}</div>
-      <div class="sub">@${esc(a.name)}${a.owner && a.chat ? ' · ' + esc(a.chat) : ''} · ${esc(state)}</div><div class="sub" title="${esc(access)}">${esc(access)}</div>${a.description && a.kind !== 'bot' ? `<div class="sub" title="${esc(a.description)}">${esc(a.description)}</div>` : ''}
+      <div class="sub">@${esc(a.name)}${a.owner && a.chat ? ' · ' + esc(a.chat) : ''} · ${esc(state)}</div><div class="sub" title="${esc(access)}">${esc(access)}</div>${mine.get(a.name)?.shared?.length ? `<div class="sub">Shared with ${mine.get(a.name).shared.map((p) => '@' + esc(p)).join(', ')}</div>` : ''}${a.description && a.kind !== 'bot' ? `<div class="sub" title="${esc(a.description)}">${esc(a.description)}</div>` : ''}
       <div class="usage" title="${esc(usageTitle(a.usage))}"><span class="ul">${esc(usageLine(a.usage))}</span>${usageMeter(a.usage, umax)}</div>
-      <div class="acts">${mode}<button class="btn sm" data-dm="${esc(a.name)}">${icon('chat')}DM</button></div></div></div>`;
+      <div class="acts">${mode}<button class="btn sm" data-dm="${esc(a.name)}">${icon('chat')}DM</button>${mine.has(a.name) ? `<button class="btn sm" data-mybot-share="${esc(a.name)}" title="Let other people on this hub use it">${icon('share')}Share</button>` : ''}</div></div></div>`;
   }).join('');
 }
+// Everyone on the hub: people who have been here (S.agents) plus accounts that haven't opened it yet (S.roles).
+function people() {
+  const seen = new Map(S.agents.filter((a) => a.kind === 'human').map((a) => [a.name, a]));
+  for (const n of Object.keys(S.users ? S.roles || {} : {})) if (!seen.has(n)) seen.set(n, { name: n, kind: 'human', online: false });
+  return [...seen.values()].sort((x, y) => (y.name === S.human) - (x.name === S.human) || (y.online ? 1 : 0) - (x.online ? 1 : 0) || x.name.localeCompare(y.name));
+}
+function panelUsers() {
+  const list = people(), mine = S.mybots || [];
+  if (!list.length) return '<div class="ph">Users</div><div class="hint">Nobody here yet. Invite people from Settings.</div>';
+  return '<div class="ph">Users</div>' + (mine.length ? '<div class="hint" style="margin-bottom:10px"><b>Share AI</b> lets a person use one of your AI agents, on your plan.</div>' : '') + list.map((a) => {
+    const me = a.name === S.human, st = a.online ? 'online' : a.lastSeen ? 'offline · ' + ago(a.lastSeen) : 'not joined yet';
+    const has = mine.filter((b) => (b.shared || []).includes(a.name));
+    return `<div class="agent"><span data-prof="${esc(a.name)}" title="View profile">${avatar(a.name)}</span><div class="bd" style="min-width:0;flex:1"><div class="top"><span class="sdot ${a.online ? 'on' : ''}"></span><span class="nm" data-at="${esc(a.name)}" title="Insert @${esc(a.name)}">${esc(cardName(a))}</span>${ownerTag(a.name) || '<span class="tag">person</span>'}${me ? '<span class="tag">you</span>' : ''}</div>
+      <div class="sub">@${esc(a.name)} · ${esc(st)}</div>${has.length ? `<div class="sub">Can use your ${has.map((b) => '@' + esc(b.name)).join(', ')}</div>` : ''}
+      ${me ? '' : `<div class="acts"><button class="btn sm" data-dm="${esc(a.name)}">${icon('chat')}DM</button>${mine.length ? `<button class="btn sm" data-share-to="${esc(a.name)}" title="Let @${esc(a.name)} use one of your AI agents">${icon('share')}Share AI</button>` : ''}</div>`}</div></div>`;
+  }).join('');
+}
+// Users tab: pick which of your AI agents this person may use.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-share-to]');
+  if (!b) return;
+  const who = b.dataset.shareTo, mine = S.mybots || [];
+  try {
+    const v = await ask({ title: `Share an AI with @${who}`, text: `@${esc(who)} can use the AI agents you set to Shared: in their own DM with it, or by @mentioning it in a room. It runs on <b>your</b> API key or sign-ins. They don't get your PC tools, your key or your chats.`,
+      fields: mine.map((x) => ({ label: '@' + x.name, type: 'select', value: (x.shared || []).includes(who) ? 'yes' : 'no', options: [['no', 'Not shared'], ['yes', 'Shared with @' + who]] })), ok: 'Save' });
+    if (!v) return;
+    let changed = 0;
+    for (const [i, x] of mine.entries()) {
+      const had = (x.shared || []).includes(who), want = v[i] === 'yes';
+      if (had === want) continue;
+      const list = want ? [...(x.shared || []), who] : (x.shared || []).filter((p) => p !== who);
+      await api('/api/mybots', { action: 'share', name: x.name, people: list });
+      changed++;
+    }
+    toast(changed ? `Sharing with @${who} updated` : 'Nothing changed', 'ok');
+  } catch (err) { toast(err.message, 'bad'); }
+});
 function panelPlaybook() {
   return `<div class="ph">Playbook</div><div style="display:flex;gap:8px;margin-bottom:12px"><input type="search" id="nbFilter" placeholder="Filter notes…" style="flex:1" value="${esc(nbFilter)}"><button class="btn sm primary" style="height:38px" id="newNote">${icon('plus')}</button></div>` +
     (S.notes.filter((n) => !nbFilter || (n.title + ' ' + n.text + ' ' + n.tags.join(' ')).toLowerCase().includes(nbFilter.toLowerCase())).map((n) => `<div class="note-row" data-note="${esc(n.id)}"><b>${esc(n.title)}</b><span>${n.tags.map((t) => '#' + esc(t)).join(' ')} · @${esc(n.author)} · ${ago(n.updated)}</span></div>`).join('')
@@ -2754,7 +2796,7 @@ function palBase() {
     ['plus', 'New room', () => $('#newRoom').click()], ['folder', 'New channel', () => newChannel()], ['clapper', 'New workshop', () => openWorkshop()], ['sparkles', 'Plan & divide a goal', () => openPlan()],
     ['floor', roomOf(current)?.open ? 'Turn off open floor here' : 'Make this room an open floor', () => setOpen(!roomOf(current)?.open).catch(showError)],
     ['share', 'Share this room…', () => (shareOf(current) ? sharedInfo(current) : shareRoom(current))], ['download', 'Join a shared room…', () => joinShared()],
-    ['tasks', 'Show tasks', () => setPtab('tasks')], ['bot', 'Show agents', () => setPtab('agents')], ['book', 'New Playbook note', () => openNote(null)],
+    ['tasks', 'Show tasks', () => setPtab('tasks')], ['bot', 'Show agents', () => setPtab('agents')], ['user', 'Show users', () => setPtab('users')], ['book', 'New Playbook note', () => openNote(null)],
     ['user', 'Find people / add someone to this room…', () => openPeople(current)],
     ['user', 'Edit my profile (picture, banner, username)…', () => { profTarget = S.human; openSettings('profile'); }],
     ['palette', 'Change theme…', () => openSettings('look')], ['sliders', 'Settings', () => openSettings()], ['shield', 'Admin panel', () => (location.href = '/admin')],
