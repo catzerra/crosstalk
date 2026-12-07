@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, MAX_FILE_BYTES, isTextFile } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { presetsForUi } from './lib/presets.js';
@@ -1003,12 +1003,21 @@ async function handleApi(req, res, url, me) {
         return send(res, 200, { ...info, people: [], agents, error: e.message });
       }
     }
+    // A profile's extras: when they joined (account, or first message) and the rooms you both are in.
+    if (p === '/api/profile/info') {
+      const name = cleanName(url.searchParams.get('name'));
+      if (!name) throw httpError(400, 'Who?');
+      let since = (USERS_MODE && users.get(name)?.created) || 0;
+      if (!since) since = store.messages.find((m) => m.from === name)?.ts ?? 0;
+      return send(res, 200, { name, since });
+    }
     if (p === '/api/tasks') return send(res, 200, store.listTasks({ room: q0(url, 'room'), status: url.searchParams.get('status') || null }));
     if (p === '/api/messages') {
       const q = url.searchParams;
       const room = normRoom(q.get('room')) || null;
       if (room && !canSeeRoom(me, room)) throw httpError(403, 'That conversation is private');
       const before = q.has('before') ? Number(q.get('before')) : null;
+      const from = q.has('from') ? cleanName(q.get('from')) : null; // a profile's Activity tab
       return send(
         res,
         200,
@@ -1016,7 +1025,7 @@ async function handleApi(req, res, url, me) {
           room,
           after: q.has('after') ? Number(q.get('after')) : null,
           limit: Math.min(Math.max(Number(q.get('limit')) || 100, 1), 1000),
-          filter: (m) => (before == null || m.id < before) && canSeeRoom(me, m.room),
+          filter: (m) => (before == null || m.id < before) && (!from || m.from === from) && canSeeRoom(me, m.room),
         }),
       );
     }
@@ -1298,7 +1307,7 @@ async function handleApi(req, res, url, me) {
     case '/api/profile': {
       const name = profileTarget(body.name, me);
       const patch = {};
-      for (const k of ['display', 'about', 'color']) if (body[k] !== undefined) patch[k] = body[k];
+      for (const k of ['display', 'about', 'color', 'songTitle', 'songArtist', 'songAlbum', 'connections']) if (body[k] !== undefined) patch[k] = body[k];
       for (const k of PROFILE_IMAGES) if (body[k] === '' || body[k] === null) patch[k] = '';
       return send(res, 200, store.setProfile(name, patch));
     }
@@ -1887,18 +1896,50 @@ function profileTarget(raw, me = { name: HUMAN, role: 'admin' }) {
   if (name !== me.name && name !== HUMAN && !store.agents.has(name)) throw httpError(404, `No one called @${name} here`);
   return name;
 }
-// POST /api/profile/image?name=<who>&slot=avatar|banner|backdrop, body = the image (png, jpg, webp or gif, up to 10 MB)
+// POST /api/profile/image?name=<who>&slot=avatar|banner|backdrop|song|songCover[&ext=mp4][&title=&artist=&album=], body = the file.
+// avatar: png, jpg, webp or gif (10 MB). banner/backdrop: those or a video (mp4, webm, mov). song: audio or a video
+// (its sound plays). Videos and songs up to PROFILE_MEDIA_BYTES.
+const MEDIA_TYPES = {
+  'video/mp4': 'mp4', 'video/x-m4v': 'm4v', 'video/webm': 'webm', 'video/quicktime': 'mov',
+  'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg',
+  'audio/opus': 'opus', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/flac': 'flac', 'audio/x-flac': 'flac',
+};
+// Does the start of the file look like the container its name says? (Stops a page or script being stored as a "video".)
+function looksLikeMedia(buf, ext) {
+  const at = (o, t) => buf.subarray(o, o + t.length).toString('latin1') === t;
+  if (['mp4', 'm4v', 'mov', 'm4a'].includes(ext)) return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot'].some((t) => at(4, t));
+  if (ext === 'webm') return buf.readUInt32BE(0) === 0x1a45dfa3;
+  if (['ogg', 'oga', 'opus'].includes(ext)) return at(0, 'OggS');
+  if (ext === 'wav') return at(0, 'RIFF') && at(8, 'WAVE');
+  if (ext === 'flac') return at(0, 'fLaC');
+  if (ext === 'mp3') return at(0, 'ID3') || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+  if (ext === 'aac') return at(0, 'ID3') || (buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0);
+  return false;
+}
 async function saveProfileImage(req, res, url, me) {
   const name = profileTarget(url.searchParams.get('name'), me);
   const slot = PROFILE_IMAGES.includes(url.searchParams.get('slot')) ? url.searchParams.get('slot') : 'avatar';
-  const buf = await readRaw(req, MAX_IMAGE_BYTES);
-  let img;
-  try {
-    img = store.saveImage(buf, slot);
-  } catch (e) {
-    throw httpError(400, e.message === 'not a PNG, JPEG, GIF or WebP image' ? 'Use a PNG, JPG, WebP or GIF' : e.message);
+  const picOnly = slot === 'avatar' || slot === 'songCover';
+  const buf = await readRaw(req, picOnly ? MAX_IMAGE_BYTES : PROFILE_MEDIA_BYTES);
+  if (buf.length < 12) throw httpError(400, 'That file is empty');
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  let id, mime;
+  if (sniffImage(buf) && slot !== 'song') {
+    if (buf.length > MAX_IMAGE_BYTES) throw httpError(413, 'Pictures can be up to 10 MB (videos more)');
+    ({ id, mime } = try400(() => store.saveImage(buf, slot)));
+  } else {
+    const q = String(url.searchParams.get('ext') || '').toLowerCase();
+    const ext = MEDIA_TYPES[type] ?? (PROFILE_SLOT_EXTS[slot].includes(q) ? q : '');
+    const ok = PROFILE_SLOT_EXTS[slot].includes(ext) && looksLikeMedia(buf, ext);
+    if (!ok) {
+      throw httpError(400, picOnly ? 'Use a PNG, JPG, WebP or GIF' : slot === 'song' ? 'Use an MP3, M4A, OGG, WAV or FLAC, or an MP4, WebM or MOV video' : 'Use a PNG, JPG, WebP or GIF, or an MP4, WebM or MOV video');
+    }
+    ({ id, mime } = try400(() => store.saveProfileMedia(slot, buf, ext)));
   }
-  send(res, 200, { [slot]: img.id, mime: img.mime, profile: store.setProfile(name, { [slot]: img.id }) });
+  const patch = { [slot]: id };
+  if (slot === 'song') for (const k of ['artist', 'album']) patch['song' + k[0].toUpperCase() + k.slice(1)] = String(url.searchParams.get(k) || '');
+  if (slot === 'song') patch.songTitle = String(url.searchParams.get('title') || '').replace(/\.[a-z0-9]{1,5}$/i, '');
+  send(res, 200, { [slot]: id, mime, profile: store.setProfile(name, patch) });
 }
 
 async function saveBackground(req, res) {
