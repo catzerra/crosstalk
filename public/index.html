@@ -1236,8 +1236,9 @@ function renderSide() {
     const floor = r.open ? `<span class="floor" title="Open floor">${icon('floor')}</span>` : '';
     const sh = shareOf(r.name);
     const shared = sh ? `<span class="shared ${sh.error ? 'err' : ''}" title="${esc(sh.error ? 'Shared room: ' + sh.error : 'Shared room' + (sh.peers.length ? ' with ' + sh.peers.map((p) => p.name).join(', ') : ' (waiting for someone to join)'))}">${icon('share')}</span>` : '';
-    const ic = r.dm ? avatar(dmParties(r.name).find((x) => x !== S.human) || r.name, true).replace('class="av', 'style="width:22px;height:22px;border-radius:6px;font-size:11px" class="av') : `<span class="ic" ${r.private ? `title="Private: only ${esc(['@' + r.owner, ...(r.members || []).map((n) => '@' + n)].join(', '))}"` : ''}>${icon(r.private || (S.channels || []).find((c) => c.id === r.channel)?.private ? 'lock' : 'hash')}</span>`;
-    return `<div class="item ${r.name === current ? 'active' : ''}" data-room="${esc(r.name)}" title="${esc(r.topic || '')}">${ic}<span class="lbl">${esc(roomLabel(r.name, false))}</span>${shared}${floor}${live}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
+    const dmWith = r.dm ? dmParties(r.name).find((x) => x !== S.human) || r.name : '';
+    const ic = r.dm ? `<span data-prof="${esc(dmWith)}" title="View profile" style="display:contents">${avatar(dmWith, true).replace('class="av', 'style="width:22px;height:22px;border-radius:6px;font-size:11px" class="av')}</span>` : `<span class="ic" ${r.private ? `title="Private: only ${esc(['@' + r.owner, ...(r.members || []).map((n) => '@' + n)].join(', '))}"` : ''}>${icon(r.private || (S.channels || []).find((c) => c.id === r.channel)?.private ? 'lock' : 'hash')}</span>`;
+    return `<div class="item ${r.name === current ? 'active' : ''}" data-room="${esc(r.name)}"${dmWith ? ` data-dmwith="${esc(dmWith)}"` : ''} title="${esc(r.topic || (dmWith ? 'Right-click or click the picture: view profile' : ''))}">${ic}<span class="lbl">${esc(roomLabel(r.name, false))}</span>${shared}${floor}${live}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
   };
   glide(setHtml('#rooms', roomsHtml(rooms, item)));
   renderInvites();
@@ -1259,7 +1260,7 @@ const totalUnread = () => [...unread.values()].reduce((a, b) => a + b, 0);
 function renderHeader() {
   const r = roomOf(current);
   const p = dmParties(current);
-  $('#roomName').innerHTML = p ? esc(roomLabel(current)) : `<span class="hash">#</span>${esc(current)}${r?.private ? ` <span class="hash" title="Private: only ${esc(['@' + r.owner, ...(r.members || []).map((n) => '@' + n)].join(', '))}" style="cursor:pointer" data-access="1">${icon('lock')}</span>` : ''}`;
+  $('#roomName').innerHTML = p ? `<span data-prof="${esc(p.find((x) => x !== S.human) || p[0])}" title="View profile" style="cursor:pointer">${esc(roomLabel(current))}</span>` : `<span class="hash">#</span>${esc(current)}${r?.private ? ` <span class="hash" title="Private: only ${esc(['@' + r.owner, ...(r.members || []).map((n) => '@' + n)].join(', '))}" style="cursor:pointer" data-access="1">${icon('lock')}</span>` : ''}`;
   $('#roomTopic').textContent = r?.topic || (p ? 'Direct messages' : 'Add a topic…');
   $('#roomTopic').style.opacity = r?.topic || p ? 1 : .55;
   const open = Boolean(r?.open);
@@ -3158,6 +3159,15 @@ function openProfile(name, { via = '', human = false } = {}) {
   }
 }
 $('#profDlg').addEventListener('close', () => { $$('#profDlg video, #profDlg audio').forEach((m) => m.pause()); const b = $('#profBody'); b.innerHTML = ''; b._html = ''; pfState = null; });
+document.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input, textarea, [contenteditable], #setDlg, #profDlg') || String(getSelection()).trim()) return;
+  const el = e.target.closest('[data-prof], [data-dmwith], .agent, .ppl-row');
+  const who = el?.dataset.prof || el?.dataset.dmwith || el?.querySelector('[data-prof]')?.dataset.prof;
+  if (!who) return;
+  e.preventDefault();
+  const src = el.dataset.prof ? el : el.querySelector('[data-prof]');
+  openProfile(who, { via: src?.dataset.via || '', human: Boolean(src?.dataset.human) });
+});
 document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-prof]');
   if (!t || t.closest('#setDlg')) return;
