@@ -375,6 +375,13 @@ try {
     assert.equal(two.today.calls, 1);
     assert.equal(two.today.input, 1234);
     assert.match(st.agents.find((x) => x.name === 'gptx').usage.last.model, /ChatGPT 2/);
+    // a picture Codex draws comes with its reply, and is taken out of the account's folder
+    await post('/api/messages', { room: 'acct', text: '@gptx DRAW-A-RIVER please' });
+    let drawn;
+    await until(async () => (drawn = (await messages('acct')).find((m) => m.from === 'gptx' && m.attachments?.length)), 15000);
+    assert.equal(drawn.attachments[0].mime, 'image/png');
+    assert.equal((await fetch(`${BASE}/files/${drawn.attachments[0].id}`)).status, 200);
+    assert.ok(!fs.existsSync(path.join(acct2, 'generated_images', '01a24f60-0c50-7c81-8540-b835b37d8550', 'exec-river.png')));
     // with every account at its limit the bot says so instead of failing silently
     await post('/api/admin/accounts/update', { id: two.id, enabled: false });
     await post('/api/messages', { room: 'acct', text: '@gptx again?' });

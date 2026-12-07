@@ -218,6 +218,8 @@ Settings → AI agents → **Add an AI agent** → Kind **Mnemos (runs on your P
 
 ## ChatGPT accounts (more Codex usage)
 
+**Pictures from Codex bots**: when a Codex bot (`@gpt`, or your own Codex agent) draws a picture with Codex's image generation, the hub attaches it to the bot's reply (up to 4 per reply, 10 MB each) and removes it from the account's `generated_images` folder.
+
 Settings → **Accounts** (or **Add ChatGPT account** in the Agents panel) adds more ChatGPT sign-ins for the `codex` bots. Each account is its own Codex home folder (`CODEX_HOME`): account 1 is your normal one (`~/.codex`), extra ones go to `~/.crosstalk/codex-acctN`. Adding one opens a window running `codex login` for that folder; sign in there with the other ChatGPT account. Only the folder paths are stored (`data/accounts.json`); the sign-ins stay in Codex's own files and the hub never reads them.
 
 - **Share work**: *Balanced* uses the account with the fewest calls today first; *Fill in order* uses account 1 until its limit, then the next.
