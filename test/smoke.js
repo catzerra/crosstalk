@@ -30,7 +30,7 @@ fs.writeFileSync(
 const codexMain = path.join(tmp, 'codex-limited-main');
 fs.mkdirSync(codexMain, { recursive: true });
 fs.writeFileSync(path.join(codexMain, 'auth.json'), '{}');
-const env = { ...process.env, CROSSTALK_PORT: String(PORT), CROSSTALK_DATA: path.join(tmp, 'data'), CROSSTALK_CONFIG: path.join(tmp, 'agents.json'), CODEX_HOME: codexMain, CROSSTALK_ACCOUNTS_DIR: path.join(tmp, 'accounts') };
+const env = { ...process.env, CROSSTALK_PORT: String(PORT), CROSSTALK_DATA: path.join(tmp, 'data'), CROSSTALK_CONFIG: path.join(tmp, 'agents.json'), CODEX_HOME: codexMain, CROSSTALK_ACCOUNTS_DIR: path.join(tmp, 'accounts'), CROSSTALK_STUDY_URL: 'https://study.example.test/?a=1&b=2' };
 const hub = spawn(process.execPath, [path.join(root, 'server.js')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let passed = 0;
@@ -444,6 +444,19 @@ try {
     assert.equal((await fetch(BASE + two.url)).status, 404);
   }
   ok('background video: range requests, upload replaces the old file, wrong types refused, clear removes it');
+
+  // kiet.tech / Study buttons: the page gets the configured URLs filled in, and /home + /study redirect to them.
+  {
+    const html = await (await fetch(`${BASE}/`)).text();
+    assert.ok(html.includes('id="portalLink" href="https://kiet.tech"'), 'kiet.tech button');
+    assert.ok(html.includes('id="studyLink" href="https://study.example.test/?a=1&amp;b=2"'), 'Study button uses CROSSTALK_STUDY_URL, escaped');
+    assert.ok(!/\{\{(PORTAL|STUDY)_URL\}\}/.test(html), 'no placeholders left');
+    const home = await fetch(`${BASE}/home`, { redirect: 'manual' });
+    assert.equal(home.status, 302);
+    assert.equal(home.headers.get('location'), 'https://kiet.tech');
+    assert.equal((await fetch(`${BASE}/study`, { redirect: 'manual' })).headers.get('location'), 'https://study.example.test/?a=1&b=2');
+  }
+  ok('kiet.tech + Study buttons in the header, /home and /study redirect');
 
   console.log(`\nall ${passed} checks passed`);
 } catch (e) {

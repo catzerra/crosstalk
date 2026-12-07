@@ -146,6 +146,9 @@
   .search:hover { border-color: color-mix(in srgb, var(--line) 40%, var(--text) 20%); background: color-mix(in srgb, var(--bg) 35%, transparent); }
   .search .stext { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .top-actions { display: flex; align-items: center; gap: 6px; }
+  .site-links { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; }
+  .site-links .btn { text-decoration: none; color: inherit; }
+  .side-sites { display: none; gap: 6px; padding: 8px 12px 0; } .side-sites .btn { flex: 1; justify-content: center; text-decoration: none; color: inherit; }
   .pill-update { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid rgba(var(--accent-rgb), .5);
     background: var(--accent-soft); color: var(--text); cursor: pointer; font-size: 12.5px; animation: pop .35s var(--spring); }
   .pill-update::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .25); animation: pulse 1.8s infinite; }
@@ -597,6 +600,7 @@
     #app, #app.nopanel { grid-template-columns: 0px minmax(0, 1fr) 0px; }
     nav#side { position: fixed; left: 0; top: 64px; bottom: 0; width: 280px; z-index: 21; background: var(--panel); transform: translateX(-105%); transition: transform .35s var(--ease); }
     #app.sideopen nav#side { transform: none; box-shadow: var(--shadow); }
+    .site-links { display: none; } .side-sites { display: flex; }
     .only-narrow { display: inline-grid !important; } .search .stext, .search kbd, .hub b, .logo > span:last-child, #newWsTop span { display: none; }
     .room-head, #log, #composerWrap, #wsBanner { padding-left: 14px; padding-right: 14px; }
   }
@@ -622,6 +626,7 @@
     <div class="search" id="searchBtn" role="button" tabindex="0"><span data-i="search"></span><span class="stext">Search messages, rooms, agents, actions…</span><kbd>Ctrl K</kbd></div>
     <div class="top-actions">
       <button class="pill-update" id="updatePill" hidden></button>
+      <span class="site-links"><a class="btn sm ghost" id="portalLink" href="{{PORTAL_URL}}" title="kiet.tech start page">kiet.tech</a><a class="btn sm ghost" id="studyLink" href="{{STUDY_URL}}" title="Open Study">Study ↗</a></span>
       <button class="icon-btn" id="panelBtn" title="Side panel (Ctrl+.)" data-i="panel"></button>
       <button class="icon-btn" id="themeBtn" title="Themes" data-i="palette"></button>
       <button class="icon-btn" id="settingsBtn" title="Settings (Ctrl+,)" data-i="sliders"></button>
@@ -646,6 +651,7 @@
         <div class="item" data-ptab="workshop"><span class="ic" data-i="clapper"></span><span class="lbl">Workshop</span><span class="count" id="wsCount"></span></div>
       </div>
     </div>
+    <div class="side-sites"><a class="btn sm" href="{{PORTAL_URL}}">kiet.tech</a><a class="btn sm" href="{{STUDY_URL}}">Study ↗</a></div>
     <div class="me"><div class="av sm" id="meAv"></div><div class="who"><b id="meName"></b><span id="ver"></span></div><button class="icon-btn" id="getApp" title="Get the Crosstalk app" data-i="down" hidden></button><button class="icon-btn" id="settingsBtn2" title="Settings" data-i="sliders"></button></div>
     <div id="sideResize" title="Drag to resize"></div>
   </nav>

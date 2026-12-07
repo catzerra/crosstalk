@@ -161,8 +161,11 @@ try {
   const page = await anon.req('/');
   assert.equal(page.status, 302);
   assert.match(page.location, /^\/login/);
-  assert.equal((await anon.req('/login')).status, 200);
-  ok('everything needs a login; pages redirect to /login');
+  const login = await anon.req('/login');
+  assert.equal(login.status, 200);
+  assert.ok(login.text.includes('href="https://study.kiet.tech"') && login.text.includes('href="https://kiet.tech"') && !login.text.includes('{{'), 'login page links to kiet.tech and Study');
+  assert.equal((await anon.req('/study')).location, 'https://study.kiet.tech');
+  ok('everything needs a login; pages redirect to /login (login page links to kiet.tech + Study, /study open)');
 
   // Owner setup with the code from the log.
   const me0 = await anon.req('/api/auth/me');

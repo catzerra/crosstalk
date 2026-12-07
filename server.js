@@ -1915,6 +1915,13 @@ async function saveBackground(req, res) {
 }
 
 const indexHtml = path.join(here, 'public', 'index.html');
+// Links to the sibling sites (kiet.tech start page, Study). The pages show them as buttons; /home and /study redirect.
+const SITE_LINKS = {
+  PORTAL_URL: process.env.CROSSTALK_PORTAL_URL || 'https://kiet.tech',
+  STUDY_URL: process.env.CROSSTALK_STUDY_URL || 'https://study.kiet.tech',
+};
+const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const pageHtml = (file) => fs.readFileSync(file, 'utf8').replace(/\{\{(PORTAL_URL|STUDY_URL)\}\}/g, (_, k) => attr(SITE_LINKS[k]));
 const STATIC = {
   '/theme.js': ['public/theme.js', 'text/javascript; charset=utf-8', 'no-cache'],
   '/favicon.ico': ['app/crosstalk.ico', 'image/x-icon'],
@@ -1988,7 +1995,11 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(fs.readFileSync(path.join(here, 'public', 'login.html')));
+      return res.end(pageHtml(path.join(here, 'public', 'login.html')));
+    }
+    if (req.method === 'GET' && (url.pathname === '/home' || url.pathname === '/study')) {
+      res.writeHead(302, { location: url.pathname === '/home' ? SITE_LINKS.PORTAL_URL : SITE_LINKS.STUDY_URL });
+      return res.end();
     }
     // With accounts on, the pages send you to the login page first.
     if (USERS_MODE && req.method === 'GET' && ['/', '/index.html', '/admin', '/admin.html'].includes(url.pathname) && !authed(req, url)) {
@@ -1997,7 +2008,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(fs.readFileSync(indexHtml));
+      return res.end(pageHtml(indexHtml));
     }
     if (req.method === 'GET' && (url.pathname === '/admin' || url.pathname === '/admin.html')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
