@@ -11,6 +11,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "mnemos": "node mnemos-listen.js",
     "test": "node test/page.js && node test/smoke.js && node test/sync.js && node test/connectors.js && node test/channels.js && node test/users.js && node test/mybots.js && node test/pclink.js && node test/desktop.js"
   },
   "engines": {
