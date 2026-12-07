@@ -218,7 +218,7 @@ Common fields: `name`, `reply` (`mention` or `all`, switchable in the UI), `room
 
 A bot that can't work (no key, no credits, sign-in failed) shows the reason in the Agents panel and stops trying until you fix it and restart the hub.
 
-Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (40), `maxContextImages` (4), `playbookChars` (8000 characters of Playbook in each bot prompt), `mcpTurnSeconds` (180).
+Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (30) and `contextStep` (20): a bot sees the last 30–50 messages; the window's start stays put for 20 messages, then jumps, so the prompt prefix stays the same and Claude's prompt caching can reuse it (API bots cache the system prompt and history; who's online and the task board go in a `[crosstalk status]` block after them), `maxContextImages` (4), `playbookChars` (8000 characters of Playbook in each bot prompt), `mcpTurnSeconds` (180).
 
 ## Accounts (a hub on a server)
 
