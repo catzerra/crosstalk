@@ -176,6 +176,7 @@ const hiddenFrom = (viewerName) => {
   return out;
 };
 bots.canSee = (name, room) => canSeeRoom({ name }, room);
+store.ownerOf = (n) => agentOwner(n);
 bots.hiddenFrom = hiddenFrom;
 if (userBots) await userBots.loadAll();
 const sync = new Sync(store, DATA, { human: HUMAN });
@@ -201,11 +202,34 @@ mcp.gateway = gateway;
 const clients = new Set();
 // Direct messages with a person in them are private to the people in them when several people share
 // the hub; agent-to-agent DMs stay visible to everyone, as before.
+// Private rooms are visible only to their owner and the people (and agents) on their list, admins included.
 function canSeeRoom(viewer, room) {
   if (!USERS_MODE || !viewer) return true;
   const p = String(room ?? '').startsWith('dm:') ? String(room).slice(3).split('+') : null;
-  if (!p || !p.some(isPerson)) return true;
+  if (!p) return store.roomAccess(String(room ?? ''), viewer.name);
+  if (!p.some(isPerson)) return true;
   return p.includes(viewer.name);
+}
+// Who may change a room's privacy, list, channel or delete it: its owner (or the person whose agent made
+// it), or an admin. A room nobody owns (made before rooms had owners) is the admins'.
+function canManageRoom(viewer, room) {
+  if (!viewer || String(room).startsWith('dm:')) return false;
+  if (!USERS_MODE || viewer.role === 'admin') return true;
+  const o = store.state.rooms[room]?.owner;
+  return Boolean(o) && (o === viewer.name || agentOwner(o) === viewer.name);
+}
+// A channel's owner (whoever made it) or an admin may rename, move, delete it and put rooms in it.
+function canManageChannel(viewer, id) {
+  if (!viewer) return false;
+  if (!USERS_MODE || viewer.role === 'admin') return true;
+  const o = store.state.channels[id]?.owner;
+  return Boolean(o) && o === viewer.name;
+}
+// People a channel is shared with may add rooms to it too (but not rename, share or delete it).
+function canAddToChannel(viewer, id) {
+  if (canManageChannel(viewer, id)) return true;
+  const c = store.state.channels[id];
+  return Boolean(viewer && c?.private && store.channelAccess(id, viewer.name));
 }
 const snapshot = (viewer = null) => {
   const base = snapshotBase();
@@ -217,8 +241,21 @@ const snapshot = (viewer = null) => {
     windowsDownload: fs.existsSync(WIN_SETUP),
     owner: USERS_MODE ? HUMAN : null,
     roles: USERS_MODE ? Object.fromEntries(users.list().map((u) => [u.username, u.role])) : null,
-    rooms: base.rooms.filter((r) => canSeeRoom(viewer, r.name)),
+    rooms: base.rooms.filter((r) => canSeeRoom(viewer, r.name)).map((r) => (r.dm ? r : { ...r, manage: canManageRoom(viewer ?? { name: HUMAN, role: 'admin' }, r.name) })),
   };
+  if (USERS_MODE && viewer) {
+    // Channels: yours, and the ones holding a room you can see. Tasks, notes and workshops of private
+    // rooms you aren't in stay hidden (admins included).
+    const seen = new Set(out.rooms.map((r) => r.channel).filter(Boolean));
+    out.channels = base.channels
+      .filter((c) => store.channelAccess(c.id, viewer.name) && (c.owner === viewer.name || c.private || seen.has(c.id) || (viewer.role === 'admin' && !c.owner)))
+      .map((c) => ({ ...c, manage: canManageChannel(viewer, c.id), add: canAddToChannel(viewer, c.id) }));
+    const see = (room) => !room || canSeeRoom(viewer, room);
+    out.tasks = base.tasks.filter((t) => see(t.room));
+    out.notes = base.notes.filter((n) => see(n.room));
+    out.workshops = base.workshops.filter(see);
+    out.workshopInfo = base.workshopInfo.filter((w) => see(w.room));
+  } else out.channels = base.channels.map((c) => ({ ...c, manage: true, add: true }));
   if (USERS_MODE && viewer) {
     // Everyone sees only their own AI agents (plus the hub's shared ones), admins and the owner included.
     const hide = hiddenFrom(viewer.name);
@@ -235,6 +272,7 @@ const snapshot = (viewer = null) => {
     out.botSettings = userBots.settings;
     out.mysignins = accounts.info(viewer.name);
     out.mypc = pcLink.status(viewer.name);
+    out.agents = out.agents.map((a) => (a.rooms ? { ...a, rooms: a.rooms.filter((r) => canSeeRoom(viewer, r)) } : a));
   }
   if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
   // Members: only what's in conversations they can see, and none of the hub's admin details
@@ -242,10 +280,6 @@ const snapshot = (viewer = null) => {
   const see = (room) => !room || canSeeRoom(viewer, room);
   return {
     ...out,
-    tasks: base.tasks.filter((t) => see(t.room)),
-    notes: base.notes.filter((n) => see(n.room)),
-    workshops: base.workshops.filter(see),
-    workshopInfo: base.workshopInfo.filter((w) => see(w.room)),
     agents: out.agents.map((a) => ({ ...a, workspace: '', rooms: (a.rooms ?? []).filter(see) })),
     accounts: { ...base.accounts, codex: [], claude: [] },
     shares: [],
@@ -873,7 +907,6 @@ function events(req, res, me) {
 const ADMIN_ONLY = new Set([
   '/api/background',
   '/api/background/clear',
-  '/api/channels',
   '/api/bots/reply',
   '/api/people/setup',
   '/api/people/invite',
@@ -1001,6 +1034,7 @@ async function handleApi(req, res, url, me) {
       if (USERS_MODE && room.startsWith('dm:') && room.slice(3).split('+').some((n) => hiddenFrom(ME).has(n))) throw httpError(403, 'That AI agent belongs to someone else');
       const to = body.to ? cleanName(body.to) : null;
       store.touchAgent(ME);
+      if (!room.startsWith('dm:') && !store.state.rooms[room]) store.ensureRoom(room, undefined, ME); // writing in a new room makes it yours
       return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments }));
     }
     case '/api/notes':
@@ -1044,20 +1078,62 @@ async function handleApi(req, res, url, me) {
     case '/api/roundtable/stop':
       return send(res, 200, { stopped: bots.stopWorkshop(normRoom(body.room)) });
     case '/api/rooms': {
+      // Anyone can make a room (it's theirs); body.private + body.members makes it private from the start.
       const name = cleanName(body.name);
       if (!name) throw httpError(400, 'Bad room name');
-      if (body.channel && !store.state.channels[String(body.channel)]) throw httpError(400, 'No such channel');
-      store.ensureRoom(name, body.topic !== undefined ? String(body.topic).slice(0, 200) : undefined);
-      if (body.channel !== undefined && USERS_MODE && me.role !== 'admin') throw httpError(403, 'Only an admin can put rooms in channels');
-      if (body.channel !== undefined) try400(() => store.setRoomChannel(name, body.channel ? String(body.channel) : null));
-      return send(res, 200, { name });
+      const exists = Boolean(store.state.rooms[name]);
+      if (exists && !canSeeRoom(me, name)) throw httpError(400, `There is already a room called #${name}`);
+      const chan = body.channel ? String(body.channel) : null;
+      if (chan && !store.state.channels[chan]) throw httpError(400, 'No such channel');
+      if (chan && !canAddToChannel(me, chan)) throw httpError(403, "Only the channel's owner, the people it's shared with or an admin can add rooms to it");
+      if (exists && body.channel !== undefined && !canManageRoom(me, name)) throw httpError(403, "Only the room's owner or an admin can move it");
+      store.ensureRoom(name, body.topic !== undefined ? String(body.topic).slice(0, 200) : undefined, ME);
+      if (!exists && body.private) try400(() => store.setRoomAccess(name, { private: true, members: body.members ?? [], owner: ME }));
+      if (body.channel !== undefined) try400(() => store.setRoomChannel(name, chan));
+      return send(res, 200, { name, created: !exists });
+    }
+    // Private rooms: the owner (or an admin) picks who may join. private: true/false, members: [names].
+    case '/api/rooms/access': {
+      const room = normRoom(body.room);
+      if (!room || !store.state.rooms[room]) throw httpError(400, 'No such room');
+      if (!canManageRoom(me, room)) throw httpError(403, "Only the room's owner or an admin can change who may join");
+      const out = try400(() => store.setRoomAccess(room, { private: body.private, members: body.members, owner: ME }));
+      // Turning privacy on: say so in the room (only the people still in it see this).
+      if (body.private === true) store.post({ room, from: SYSTEM_NAME, kind: 'system', text: `@${ME} made #${room} private: only ${['@' + out.owner, ...out.members.map((n) => '@' + n)].join(', ')} can see it.` });
+      return send(res, 200, out);
+    }
+    case '/api/rooms/owner': {
+      const room = normRoom(body.room);
+      if (!room || !store.state.rooms[room]) throw httpError(400, 'No such room');
+      if (!canManageRoom(me, room)) throw httpError(403, "Only the room's owner or an admin can give it away");
+      const to = cleanName(body.owner);
+      if (!to || (USERS_MODE && !isPerson(to))) throw httpError(400, 'Give it to a person on this hub');
+      try400(() => store.setRoomOwner(room, to));
+      return send(res, 200, { ok: true, owner: to });
+    }
+    case '/api/rooms/leave': {
+      const room = normRoom(body.room);
+      try400(() => store.leaveRoom(room, ME));
+      store.post({ room, from: SYSTEM_NAME, kind: 'system', text: `@${ME} left #${room}.` });
+      return send(res, 200, { ok: true });
+    }
+    case '/api/rooms/delete': {
+      const room = normRoom(body.room);
+      if (!room || !store.state.rooms[room]) throw httpError(400, 'No such room');
+      if (!canManageRoom(me, room)) throw httpError(403, "Only the room's owner or an admin can delete it");
+      if (sync.info().some((x) => x.room === room)) throw httpError(400, 'Stop sharing this room first');
+      bots.stopWorkshop(room);
+      return send(res, 200, try400(() => store.deleteRoom(room)));
     }
     // Channels: groups of rooms in the sidebar. action: create | rename | delete | move (up/down) | room (put a room in one)
     case '/api/channels': {
+      // Anyone can make a channel; its owner (or an admin) manages it and puts their rooms in it.
       const id = String(body.id ?? '');
+      if (!['create', 'room', 'leave'].includes(body.action) && !canManageChannel(me, id)) throw httpError(403, "Only the channel's owner or an admin can change it");
       switch (body.action) {
         case 'create':
-          return send(res, 200, try400(() => store.createChannel(body.name)));
+          if (USERS_MODE && me.role !== 'admin' && store.listChannels().filter((c) => c.owner === ME).length >= 20) throw httpError(400, 'You already have 20 channels');
+          return send(res, 200, try400(() => store.createChannel(body.name, ME)));
         case 'rename':
           try400(() => store.renameChannel(id, body.name));
           break;
@@ -1067,8 +1143,18 @@ async function handleApi(req, res, url, me) {
         case 'move':
           store.moveChannel(id, Number(body.dir) < 0 ? -1 : 1);
           break;
-        case 'room':
-          try400(() => store.setRoomChannel(normRoom(body.room), id || null));
+        case 'room': {
+          const room = normRoom(body.room);
+          if (!canManageRoom(me, room)) throw httpError(403, "Only the room's owner or an admin can move it");
+          if (id && !canAddToChannel(me, id)) throw httpError(403, "Only the channel's owner, the people it's shared with or an admin can add rooms to it");
+          try400(() => store.setRoomChannel(room, id || null));
+          break;
+        }
+        // Share the channel with chosen people and bots only (private: true, members), or open it again.
+        case 'access':
+          return send(res, 200, try400(() => store.setChannelAccess(id, { private: body.private, members: body.members, owner: ME })));
+        case 'leave':
+          try400(() => store.leaveChannel(id, ME));
           break;
         default:
           throw httpError(400, 'Unknown channel action');

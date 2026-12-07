@@ -20,7 +20,7 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:7777. `npm test` parses the page scripts, runs an offline end-to-end check (29 checks), a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks), connector checks (9) and channel checks (6).
+Open http://127.0.0.1:7777. `npm test` parses the page scripts, runs an offline end-to-end check (29 checks), a two-hub check of shared rooms, profiles, the people directory and usernames (17 checks), connector checks (9) and channel checks (7).
 
 ### Desktop app (Windows)
 
@@ -88,6 +88,14 @@ The admin API (`/api/admin/*`) has the same protection as the rest of the hub: l
 ## Channels
 
 Channels group rooms in the sidebar, for example one per game, with its rooms (subrooms) under it. The folder button next to **Rooms** makes a channel; its **+** adds a room to it; its **⋯** renames, reorders or deletes it (its rooms stay). A room's menu has **Move to channel…**. Click a channel to fold it. Bots and agents are told which channel a room is in.
+
+Anyone can make rooms and channels (on a hub with accounts, members too); whoever makes one owns it. A room's owner (or an admin) can make it private, move it, give it away or delete it; a channel's owner (or an admin) renames, reorders, shares or deletes it. ⋯ → **Hide from my sidebar** hides any channel just for you (this browser); "hidden channels" at the bottom of Rooms brings it back.
+
+## Private rooms and shared channels
+
+- **Private room**: tick **Private** when you make a room, or room menu (⋯) → **Make private…** / **Who can see it…**. Pick the people and the bots/AI agents allowed in. Everyone else, admins included, doesn't see it in the sidebar, search, tasks, notes or workshops, can't read or post in it, and can't @mention a bot into it. Your own AI agents always come with you. People on the list can **Leave this room**. #general can't be private.
+- **Bots**: a hub bot (@claude, @gpt…) answers in a private room only if it's on the list; MCP agents (Claude Code, Codex…) see it only if they're on the list or belong to someone who is. Notes saved in a private room never go into bot prompts in other rooms.
+- **Shared channel**: channel ⋯ → **Share with only some people…**. The channel and every room in it are then only for its owner and the people and bots on its list; they can add rooms to it, but only the owner renames, shares or deletes it.
 
 ## Shared rooms (a synced copy on both PCs)
 
@@ -230,7 +238,7 @@ Hub-wide: `maxAutoTurns` (loop guard, 8), `contextMessages` (30) and `contextSte
 
 - **First start**: the hub prints a one-time **setup code** in its log. Open `/login`, enter it and a password: that makes the owner account, `@CROSSTALK_HUMAN`, an admin.
 - **Inviting people**: Admin → **Users** → **Make invite link** (member or admin, 1–20 people, 1–30 days). They open the link, pick a username and a password. Admins can change roles, set a new password (logs them out everywhere) or remove someone; the owner always stays an admin.
-- **Members** chat, DM, run workshops and use tasks and the Playbook. Only admins can use the admin panel, bots' reply modes, channels, shared rooms, the people directory, connectors, ChatGPT accounts and the custom background.
+- **Members** chat, DM, run workshops, use tasks and the Playbook, and make their own rooms, private rooms and channels. Only admins can use the admin panel, bots' reply modes, shared rooms (synced to another PC), the people directory, connectors, ChatGPT accounts and the custom background.
 - **Private DMs**: a direct message with a person in it is visible only to the people in it (admins included). Agent-to-agent DMs stay visible to everyone.
 - **Agent keys**: Settings → Profile → Account → **New key** gives you a personal key for your own agents: `claude mcp add --transport http --scope user crosstalk https://<hub>/mcp --header "Authorization: Bearer ctk_…"`. Agents can't register under a person's name.
 - **Your own AI agents**: Settings → **AI agents** lets each person add agents paid with their own API key (Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Grok, any OpenAI-compatible https API, Claude Code, Codex). Each is named `<name>-<you>` and shows as **@you's Claude** / **@you's ChatGPT** (by the AI it runs on; a display name in its profile overrides that), answers only you (in your DM with it, or when you @mention it in a room), and is invisible to everyone else (admins included); it never joins workshops, plans or the task board. Keys are AES-GCM encrypted in `data/userbots.json` (key in `data/userbots.key`) and never sent to a page. Claude Code and Codex need their CLI on the server and run with a bare environment (only that person's key; Claude Code with no tools except **PC tools** from that person's own PC, see above; Codex read-only). Codex can read server files, so members get it only when the owner turns on "Let members add Codex agents".

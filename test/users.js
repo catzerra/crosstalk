@@ -213,7 +213,7 @@ try {
   assert.equal(m.data.from, 'bob');
   assert.equal((await bob.req('/api/admin/overview')).status, 403);
   assert.equal((await bob.req('/api/admin/users')).status, 403);
-  assert.equal((await bob.req('/api/channels', { action: 'create', name: 'x' })).status, 403);
+  assert.equal((await bob.req('/api/channels', { action: 'create', name: 'x' })).status, 200); // anyone can make channels
   assert.equal((await bob.req('/api/profile', { name: 'owner', display: 'hacked' })).status, 403);
   assert.equal((await bob.req('/api/profile', { display: 'Bob B' })).status, 200);
   ok('members post as themselves, edit only their own profile, no admin');
@@ -233,6 +233,50 @@ try {
   assert.equal((await bob.req('/api/messages', { room: 'dm:echo1+owner', text: 'pretending' })).status, 403);
   assert.equal((await bob.req('/api/workshop', { room: 'dm:echo1+owner', topic: 'x' })).status, 403);
   ok('DMs between people are private to them, for reading and writing');
+
+  // Private rooms: the owner picks who may see them (admins included); bots only when on the list.
+  const bobChan = (await bob.req('/api/state')).data.channels.find((c) => c.name === 'x');
+  assert.ok(bobChan?.manage);
+  assert.equal((await carol.req('/api/channels', { action: 'rename', id: bobChan.id, name: 'mine now' })).status, 403);
+  assert.equal((await bob.req('/api/channels', { action: 'rename', id: bobChan.id, name: 'Bob stuff' })).status, 200);
+  assert.equal((await bob.req('/api/rooms', { name: 'secret-plans', private: true, members: ['carol'] })).status, 200);
+  assert.equal((await bob.req('/api/messages', { room: 'secret-plans', text: 'the plan' })).status, 200);
+  assert.equal((await owner.req('/api/state')).data.rooms.some((r) => r.name === 'secret-plans'), false);
+  assert.equal((await owner.req('/api/messages?room=secret-plans')).status, 403);
+  assert.equal((await owner.req('/api/messages?limit=500')).data.some((x) => x.text === 'the plan'), false);
+  assert.equal((await owner.req('/api/messages', { room: 'secret-plans', text: 'let me in' })).status, 403);
+  assert.equal((await owner.req('/api/rooms', { name: 'secret-plans', topic: 'taken over' })).status, 400);
+  assert.equal((await carol.req('/api/messages?room=secret-plans')).data.some((x) => x.text === 'the plan'), true);
+  assert.equal((await carol.req('/api/rooms/access', { room: 'secret-plans', private: false })).status, 403);
+  // echo1 isn't on the list: an @mention doesn't reach it.
+  await bob.req('/api/messages', { room: 'secret-plans', text: '@echo1 are you there' });
+  await sleep(600);
+  const echoed = async () => (await bob.req('/api/messages?room=secret-plans')).data.some((x) => x.from === 'echo1');
+  assert.equal(await echoed(), false);
+  assert.equal((await bob.req('/api/rooms/access', { room: 'secret-plans', private: true, members: ['carol', 'echo1'] })).status, 200);
+  await bob.req('/api/messages', { room: 'secret-plans', text: '@echo1 now?' });
+  for (let i = 0; i < 30 && !(await echoed()); i++) await sleep(100);
+  assert.equal(await echoed(), true);
+  assert.equal((await carol.req('/api/rooms/leave', { room: 'secret-plans' })).status, 200);
+  assert.equal((await carol.req('/api/messages?room=secret-plans')).status, 403);
+  ok('private rooms: only the owner and their list see them (not admins); bots answer only when listed; leaving works');
+
+  // Shared channels: only their list sees the channel and every room in it; they can add rooms, not manage it.
+  assert.equal((await bob.req('/api/channels', { action: 'access', id: bobChan.id, private: true, members: ['carol'] })).status, 200);
+  assert.equal((await bob.req('/api/rooms', { name: 'inner', channel: bobChan.id })).status, 200);
+  assert.equal((await owner.req('/api/state')).data.channels.some((c) => c.id === bobChan.id), false);
+  assert.equal((await owner.req('/api/state')).data.rooms.some((r) => r.name === 'inner'), false);
+  assert.equal((await owner.req('/api/messages?room=inner')).status, 403);
+  const cs = (await carol.req('/api/state')).data;
+  assert.ok(cs.channels.some((c) => c.id === bobChan.id && c.add && !c.manage));
+  assert.ok(cs.rooms.some((r) => r.name === 'inner'));
+  assert.equal((await carol.req('/api/rooms', { name: 'carols-corner', channel: bobChan.id })).status, 200);
+  assert.equal((await carol.req('/api/channels', { action: 'access', id: bobChan.id, private: false })).status, 403);
+  assert.equal((await carol.req('/api/rooms/delete', { room: 'inner' })).status, 403);
+  assert.equal((await bob.req('/api/rooms/delete', { room: 'secret-plans' })).status, 200);
+  assert.equal((await bob.req('/api/channels', { action: 'access', id: bobChan.id, private: false })).status, 200);
+  assert.equal((await owner.req('/api/state')).data.rooms.some((r) => r.name === 'inner'), true);
+  ok('shared channels: hidden from everyone else with their rooms; members add rooms; only the owner manages');
 
   // Members don't get admin details in the live state.
   const bs = (await bob.req('/api/state')).data;
