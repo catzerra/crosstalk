@@ -241,6 +241,16 @@ try {
   assert.equal(cc.status, 200, cc.text);
   ok('everyone adds several Claude / ChatGPT sign-ins of their own; only they see, change or use them');
 
+  // A Mnemos agent needs no key: it runs on its owner's PC (Crosstalk Desktop), on their Mnemos plan.
+  const mn = await bob.req('/api/mybots', { action: 'add', kind: 'mnemos', name: 'mnemos', apiKey: 'ignored' });
+  assert.equal(mn.status, 200, mn.text);
+  const mnState = (await bob.req('/api/state')).data;
+  const mnBot = mnState.mybots.find((b) => b.kind === 'mnemos');
+  assert.ok(mnBot && mnBot.status === 'ready' && !mnBot.hasKey, JSON.stringify(mnBot));
+  assert.equal(mnState.botKinds.mnemos.pc, true);
+  assert.equal(mnState.agents.find((a) => a.name === mnBot.name)?.brand, 'Mnemos');
+  ok('a Mnemos agent is added without a key and shows as "@bob\'s Mnemos"');
+
   // Renaming a person leaves no second card under the old name.
   assert.equal((await owner.req('/api/admin/users/rename', { username: 'carol', to: 'carola' })).status, 200);
   const names = (await owner.req('/api/state')).data.agents.map((a) => a.name);

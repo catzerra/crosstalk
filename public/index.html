@@ -2340,14 +2340,18 @@ function agentsTab() {
   const pc = S.mypc || { online: false, devices: [] };
   const pcOn = pc.devices.filter((d) => d.online);
   const pcNames = [...new Set(pcOn.flatMap((d) => d.connectors.filter((c) => c.tools).map((c) => c.name)))];
-  const pcTag = (b) => b.kind !== 'claude-code' || !pc.devices.length ? '' : pcNames.length ? `<span class="tag" style="color:var(--ok)" title="${esc(pcNames.join(', '))}">PC tools on</span>` : '<span class="tag" style="color:#f87171" title="Crosstalk Desktop is closed or not sharing">PC offline</span>';
+  const mnPc = pcOn.find((d) => d.mnemos);
+  const mnTag = () => mnPc ? (mnPc.mnemos.signedIn ? `<span class="tag" style="color:var(--ok)" title="Mnemos on ${esc(mnPc.name)}">PC on</span>` : '<span class="tag" style="color:#f87171" title="Sign in to Mnemos in Crosstalk Desktop → PC tools">Mnemos not signed in</span>') : '<span class="tag" style="color:#f87171" title="Open Crosstalk Desktop and turn on Mnemos (tray → PC tools)">PC offline</span>';
+  const pcTag = (b) => b.kind === 'mnemos' ? mnTag() : b.kind !== 'claude-code' || !pc.devices.length ? '' : pcNames.length ? `<span class="tag" style="color:var(--ok)" title="${esc(pcNames.join(', '))}">PC tools on</span>` : '<span class="tag" style="color:#f87171" title="Crosstalk Desktop is closed or not sharing">PC offline</span>';
   const rows = mine.length
     ? mine.map((b) => `<div class="setrow"><div class="l"><b>${esc(displayName(b.name))} ${statusTag(b.status)} ${pcTag(b)}</b><span>@${esc(b.name)} · ${esc(b.label)}${b.model ? ' · ' + esc(b.model) : ''}${b.persona ? ' · ' + esc(b.persona.slice(0, 80)) : ''}${b.shared?.length ? '<br>Shared with ' + b.shared.map((p) => '@' + esc(p)).join(', ') + (b.guestPc?.length ? ' · their PC tools: ' + b.guestPc.map(esc).join(', ') : '') : ''}</span></div><div class="row" style="gap:8px"><button type="button" class="btn sm primary" data-mybot-chat="${esc(b.name)}">${icon('chat')}Chat</button><button type="button" class="btn sm" data-mybot-share="${esc(b.name)}" title="Let other people on this hub use it">${icon('user')}Share</button><button type="button" class="btn sm" data-mybot-remove="${esc(b.name)}">${icon('trash')}Remove</button></div></div>`).join('')
     : '<div class="hint" style="margin:4px 0 12px">None yet. Add one below.</div>';
   const own = (S.agents || []).filter((a) => a.mine && a.kind === 'mcp');
   const sharedToMe = (S.agents || []).filter((a) => a.sharedBy && a.kind === 'bot');
   const opts = Object.entries(kinds).filter(([key]) => allowed(key)).map(([key, v]) => `<option value="${key}" ${key === botKind ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
-  const what = k.cli
+  const what = k.pc
+    ? 'Runs <b>Mnemos on your own PC</b> with your own Mnemos plan, through Crosstalk Desktop (tray icon → PC tools… → Mnemos). It answers while that app is open on your PC. People you share it with get read-only Mnemos: it can look at files in its folder on your PC, never change them.'
+    : k.cli
     ? 'Runs the ' + esc(k.label.split(' (')[0]) + ' app on the hub' + (botKind === 'claude-code' ? '. It can use the programs on your PC through Crosstalk Desktop (PC tools below).' : ', chat only (no tools).') + (k.risky ? ' It can read files on the server, so the owner decides who gets it.' : '')
     : 'Calls the provider\'s API directly.';
   return `<h3>AI agents</h3><div class="hint" style="margin-bottom:12px">Your own AI agents on this hub. <b>Only you</b> (and people you <b>Share</b> them with) see them and talk to them: in a direct message, or by @mentioning them in a room. Nobody else can, admins included. They use <b>your</b> API key or <b>your</b> sign-ins, so they run on your plan. Keys are stored encrypted and never shown again.</div>
@@ -2362,9 +2366,9 @@ function agentsTab() {
     <h3 style="margin-top:18px">Add an AI agent</h3>
     <div class="setrow"><div class="l"><b>Kind</b><span>${what}</span></div><select id="mbKind" style="width:260px">${opts}</select></div>
     <div class="setrow"><div class="l"><b>Name</b><span>Becomes @name-${esc(S.human)}</span></div><input type="text" id="mbName" maxlength="30" placeholder="${esc(botKind.replace(/[^a-z]/g, '') || 'agent')}" style="width:220px"></div>
-    <div class="setrow"><div class="l"><b>API key</b><span>${k.cli ? 'Optional: leave empty to use your ' + (botKind === 'codex' ? 'ChatGPT' : 'Claude') + ' sign-ins below' : 'Yours, from the provider\'s site'}</span></div><input type="password" id="mbKey" autocomplete="off" placeholder="${esc(k.keyHint || '')}" style="width:260px"></div>
+    ${k.pc ? '' : `<div class="setrow"><div class="l"><b>API key</b><span>${k.cli ? 'Optional: leave empty to use your ' + (botKind === 'codex' ? 'ChatGPT' : 'Claude') + ' sign-ins below' : 'Yours, from the provider\'s site'}</span></div><input type="password" id="mbKey" autocomplete="off" placeholder="${esc(k.keyHint || '')}" style="width:260px"></div>`}
     ${k.custom ? '<div class="setrow"><div class="l"><b>API address</b><span>OpenAI-compatible, public https</span></div><input type="text" id="mbUrl" placeholder="https://api.example.com/v1" style="width:260px"></div>' : ''}
-    <div class="setrow"><div class="l"><b>Model</b><span>${k.model ? 'Empty: ' + esc(k.model) : k.cli ? 'Empty: the app\'s default' : 'Required'}</span></div><input type="text" id="mbModel" placeholder="${esc(k.model || '')}" style="width:220px"></div>
+    ${k.pc ? '' : `<div class="setrow"><div class="l"><b>Model</b><span>${k.model ? 'Empty: ' + esc(k.model) : k.cli ? 'Empty: the app\'s default' : 'Required'}</span></div><input type="text" id="mbModel" placeholder="${esc(k.model || '')}" style="width:220px"></div>`}
     <div><div class="l" style="margin-bottom:6px"><b>Instructions</b> <span class="dim" style="font-size:12px">optional: who it is, how it should answer</span></div><textarea id="mbPersona" maxlength="600" placeholder="A sharp game designer who keeps answers short"></textarea></div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button type="button" class="btn primary" id="mbAdd">${icon('plus')}Add AI agent</button></div>
     <h3 style="margin-top:22px">Your sign-ins</h3>
@@ -2386,7 +2390,8 @@ document.addEventListener('click', async (e) => {
       // Your PC tools (Crosstalk Desktop) they may use through it: only Claude Code / Codex agents can.
       const cli = Boolean(b && ['claude-code', 'codex'].includes(b.kind));
       const pcList = cli ? [...new Set([...(S.mypc?.devices || []).flatMap((d) => d.connectors.filter((c) => c.tools).map((c) => c.name)), ...(b.guestPc || [])])] : [];
-      const pcText = !cli ? "They don't get your PC tools (only Claude Code and Codex agents can use those)."
+      const pcText = b?.kind === 'mnemos' ? 'It runs <b>Mnemos on your PC</b> on <b>your Mnemos plan</b>, so their use counts against it. For them Mnemos is always read-only: it can look at files in its folder on your PC but never change them. It answers only while Crosstalk Desktop is open on your PC with Mnemos on.'
+        : !cli ? "They don't get your PC tools (only Claude Code and Codex agents can use those)."
         : pcList.length ? 'Below, pick which of your <b>PC tools</b> (Blender, Roblox Studio, Astralis…) they may use through it. They work only in <b>their own DM</b> with it, never in rooms, and only while Crosstalk Desktop is open and sharing them. They act on your real programs and files, so turn on only what you trust them with. Their calls show in your PC tools window as "(for @name)".'
         : 'To let them use your PC tools too (Blender, Roblox Studio, Astralis…), open Crosstalk Desktop and share them (tray icon → PC tools), then open Share again.';
       const v = await ask({ title: `Share @${name}`, text: `The people you list can see @${esc(name)} and use it: in their own DM with it (private to them), or by @mentioning it in any room they're in (everyone in the room sees its reply). It answers only you and them, never other people's @mentions. It runs on <b>your</b> API key or sign-ins, so their use counts against your plan. They don't get your key or your chats. ${pcText} Leave the names empty to stop sharing.<br><br>People here: ${people.map((n) => '@' + esc(n)).join(', ') || 'nobody else yet'}`,
@@ -2410,7 +2415,7 @@ document.addEventListener('click', async (e) => {
     if (e.target.closest('#mbCodexAll')) { await api('/api/mybots', { action: 'settings', memberCodex: !S.botSettings?.memberCodex }); return; }
     const add = e.target.closest('#mbAdd');
     if (add) {
-      const body = { action: 'add', kind: $('#mbKind').value, name: $('#mbName').value.trim() || $('#mbName').placeholder, apiKey: $('#mbKey').value.trim(), model: $('#mbModel').value.trim(), baseUrl: $('#mbUrl')?.value.trim() || '', persona: $('#mbPersona').value.trim() };
+      const body = { action: 'add', kind: $('#mbKind').value, name: $('#mbName').value.trim() || $('#mbName').placeholder, apiKey: $('#mbKey')?.value.trim() || '', model: $('#mbModel')?.value.trim() || '', baseUrl: $('#mbUrl')?.value.trim() || '', persona: $('#mbPersona').value.trim() };
       add.disabled = true;
       const r = await api('/api/mybots', body).finally(() => { add.disabled = false; });
       toast(r.status === 'ready' ? `@${r.name} is ready. Click Chat to talk to it.` : `@${r.name} added, but: ${r.status}`, r.status === 'ready' ? 'ok' : 'bad');

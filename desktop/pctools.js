@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
+const mnemos = require('./mnemos.js');
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$/;
 const SKIP = new Set(['crosstalk']); // the hub itself
@@ -103,6 +104,10 @@ class PcTools {
       share: s.share === true,
       connectors: Array.isArray(s.connectors) ? s.connectors.filter((n) => NAME_RE.test(n)) : [],
       device: /^[A-Za-z0-9_-]{8,64}$/.test(s.device ?? '') ? s.device : crypto.randomBytes(12).toString('hex'),
+      // Mnemos: answers for your Mnemos agents on the server, on your Mnemos plan (see mnemos.js).
+      mnemos: s.mnemos === true,
+      mnemosDir: typeof s.mnemosDir === 'string' ? s.mnemosDir : '',
+      mnemosWrite: s.mnemosWrite === true,
     };
     this.#save();
     this.state = 'off';
@@ -112,6 +117,46 @@ class PcTools {
     this.log = [];
     this.gen = 0;
     this.running = new Map(); // call id → AbortController
+    this.mn = { installed: mnemos.installed(), signedIn: false, account: '', plan: '', checked: false, signingIn: false, error: '' };
+  }
+
+  // ---------- Mnemos ----------
+
+  async mnemosCheck() {
+    try {
+      Object.assign(this.mn, await mnemos.status(), { checked: true, error: '' });
+    } catch (e) {
+      this.mn.error = e.message;
+    }
+    this.onUpdate();
+    return this.mn;
+  }
+
+  async setMnemos(patch = {}) {
+    if (typeof patch.on === 'boolean') this.settings.mnemos = patch.on;
+    if (typeof patch.write === 'boolean') this.settings.mnemosWrite = patch.write;
+    if (typeof patch.dir === 'string') this.settings.mnemosDir = patch.dir;
+    this.#save();
+    if (this.settings.share) this.start(); // tells the server again
+    else this.onUpdate();
+  }
+
+  // openUrl: opens the full sign-in address in the browser.
+  async mnemosSignIn(openUrl) {
+    if (this.mn.signingIn) return this.mn;
+    this.mn.signingIn = true;
+    this.mn.error = '';
+    this.onUpdate();
+    try {
+      Object.assign(this.mn, await mnemos.signIn(openUrl), { checked: true });
+    } catch (e) {
+      this.mn.error = e.message;
+    } finally {
+      this.mn.signingIn = false;
+    }
+    if (this.settings.share) this.start();
+    else this.onUpdate();
+    return this.mn;
   }
 
   #save() {
@@ -196,6 +241,7 @@ class PcTools {
         error: this.tools.get(name)?.error ?? '',
       })),
       log: this.log.slice(-40).reverse(),
+      mnemos: { ...this.mn, on: this.settings.mnemos, dir: this.settings.mnemosDir || os.homedir(), write: this.settings.mnemosWrite },
     };
   }
 
@@ -297,7 +343,12 @@ class PcTools {
       if (gen !== this.gen) return false;
       this.onUpdate();
     }
-    const r = await this.#api('POST', '/api/pc/hello', { device: this.settings.device, name: os.hostname(), connectors });
+    let mn;
+    if (this.settings.mnemos && this.mn.installed) {
+      await this.mnemosCheck();
+      mn = { signedIn: Boolean(this.mn.signedIn), account: this.mn.account };
+    }
+    const r = await this.#api('POST', '/api/pc/hello', { device: this.settings.device, name: os.hostname(), connectors, ...(mn ? { mnemos: mn } : {}) });
     if (r.status === 401) return null;
     if (r.status !== 200) throw new Error(r.data?.error || `HTTP ${r.status}`);
     this.you = r.data.you || '';
@@ -313,8 +364,8 @@ class PcTools {
     this.#set('connecting');
     while (gen === this.gen && this.settings.share) {
       try {
-        if (!this.settings.connectors.length) {
-          this.#set('idle', 'Pick at least one connector to share.');
+        if (!this.settings.connectors.length && !(this.settings.mnemos && this.mn.installed)) {
+          this.#set('idle', 'Pick at least one connector (or Mnemos) to share.');
           return;
         }
         const stale = Date.now() - (this.helloAt ?? 0) > (this.anyFailed ? RETRY_FAILED_MS : REHELLO_MS);
@@ -357,7 +408,8 @@ class PcTools {
   }
 
   async #run(call, gen) {
-    const entry = { at: Date.now(), bot: String(call.bot ?? ''), connector: String(call.connector ?? ''), tool: String(call.tool ?? ''), status: 'running' };
+    const isMnemos = call.kind === 'mnemos';
+    const entry = { at: Date.now(), bot: String(call.bot ?? ''), connector: isMnemos ? 'Mnemos' : String(call.connector ?? ''), tool: isMnemos ? (call.readOnly ? 'answer (read-only)' : 'answer') : String(call.tool ?? ''), status: 'running' };
     this.log.push(entry);
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
     this.onUpdate();
@@ -365,9 +417,16 @@ class PcTools {
     this.running.set(call.id, ac);
     let body;
     try {
-      if (!this.settings.connectors.includes(entry.connector)) throw new Error(`${entry.connector} is not shared on this PC`);
-      const gw = await this.#gateway();
-      const result = await gw.call(entry.connector, entry.tool, call.args ?? {}, ac.signal);
+      let result;
+      if (isMnemos) {
+        if (!this.settings.mnemos) throw new Error('Mnemos is turned off on this PC (Crosstalk Desktop → PC tools…)');
+        const text = await mnemos.answer(String(call.prompt ?? ''), { cwd: this.settings.mnemosDir, write: this.settings.mnemosWrite, readOnly: call.readOnly !== false, signal: ac.signal });
+        result = { content: [{ type: 'text', text }] };
+      } else {
+        if (!this.settings.connectors.includes(entry.connector)) throw new Error(`${entry.connector} is not shared on this PC`);
+        const gw = await this.#gateway();
+        result = await gw.call(entry.connector, entry.tool, call.args ?? {}, ac.signal);
+      }
       body = { device: this.settings.device, id: call.id, result };
       entry.status = result?.isError ? 'error' : 'ok';
     } catch (e) {

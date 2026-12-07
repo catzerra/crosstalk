@@ -229,6 +229,31 @@ try {
   ok('bad names, tools and device ids are dropped');
   link.close();
 
+  // Mnemos agents: each turn goes to the owner's PC running Mnemos, never anyone else's.
+  const ml = new PcLink({ dataDir: path.join(tmp, 'mnemos'), version: 'test', onlineMs: 400 });
+  const mnOff = await ml.askMnemos('alice', { prompt: 'hi' });
+  assert.ok(mnOff.isError && /offline or not running Mnemos/.test(mnOff.content[0].text));
+  ml.hello('alice', { device: 'alice-pc-mn01', name: 'Alice PC', connectors: [] }); // PC tools on, Mnemos off
+  assert.ok((await ml.askMnemos('alice', { prompt: 'hi' })).isError);
+  ml.hello('alice', { device: 'alice-pc-mn01', name: 'Alice PC', connectors: [], mnemos: { signedIn: false } });
+  assert.match((await ml.askMnemos('alice', { prompt: 'hi' })).content[0].text, /not signed in/);
+  ml.hello('alice', { device: 'alice-pc-mn01', name: 'Alice PC', connectors: [], mnemos: { signedIn: true } });
+  ml.hello('bob', { device: 'bob-pc-mn0001', name: 'Bob PC', connectors: [], mnemos: { signedIn: true } });
+  const aliceDesk = fakeDesktop(ml, 'alice', 'alice-pc-mn01', (c) => `alice-pc ${c.kind} ro=${c.readOnly} ${c.prompt}`);
+  const bobDesk = fakeDesktop(ml, 'bob', 'bob-pc-mn0001', () => 'bob-pc');
+  const own = await ml.askMnemos('alice', { prompt: 'what is up', readOnly: false, bot: 'mnemos-alice' });
+  assert.equal(own.content[0].text, 'alice-pc mnemos ro=false what is up');
+  assert.equal(own.pc, 'Alice PC');
+  const guestTurn = await ml.askMnemos('alice', { prompt: 'for bob', readOnly: true, bot: 'mnemos-alice', guest: 'bob' });
+  assert.equal(guestTurn.content[0].text, 'alice-pc mnemos ro=true for bob');
+  assert.equal(aliceDesk.seen.at(-1).bot, 'mnemos-alice (for @bob)');
+  assert.equal(bobDesk.seen.length, 0, "alice's Mnemos turns never reach bob's PC");
+  assert.equal(ml.status('alice').devices[0].mnemos.signedIn, true);
+  aliceDesk.stop();
+  bobDesk.stop();
+  ml.close();
+  ok("Mnemos turns go only to the owner's own PC running Mnemos, read-only flag included");
+
   // ---------------- part 2: the hub's /api/pc routes ----------------
   const PORT = 7600 + Math.floor(Math.random() * 90);
   const BASE = `http://127.0.0.1:${PORT}`;
