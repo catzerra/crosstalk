@@ -199,7 +199,7 @@
   .share-code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
   .divider { height: 1px; background: var(--line); margin: 6px 10px 14px; }
   .me { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); }
-  .me .who { flex: 1; min-width: 0; line-height: 1.25; } .me .who b { display: block; } .me .who span { color: var(--dim); font-size: 12px; }
+  .me .who { flex: 1; min-width: 0; line-height: 1.25; } .me .who b { display: block; } .me .who span { color: var(--dim); font-size: 12px; } .me .who #dver:not([hidden]) { display: block; }
   #sideResize { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 4; }
   #sideResize:hover, #sideResize.drag { background: linear-gradient(90deg, transparent 2px, var(--accent-line) 2px, var(--accent-line) 4px, transparent 4px); }
 
@@ -335,10 +335,10 @@
   .atts.many img { max-width: 240px; max-height: 180px; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; transition: transform .25s var(--spring); }
   .atts.many img:hover { transform: scale(1.02); }
   /* a picture on its own (no name card), with a download button over its corner */
-  .pic { position: relative; display: inline-block; line-height: 0; max-width: 100%; }
-  .pic > img { display: block; max-width: min(440px, 100%); max-height: 320px; min-width: 80px; border-radius: var(--r); border: 1px solid var(--line); object-fit: contain; cursor: zoom-in; background: #0004; transition: border-color .2s, box-shadow .2s; }
+  .pic { position: relative; display: inline-block; line-height: 0; flex: none; }
+  .pic > img { display: block; max-width: min(440px, 70vw); max-height: 320px; min-width: 80px; border-radius: var(--r); border: 1px solid var(--line); object-fit: contain; cursor: zoom-in; background: #0004; transition: border-color .2s, box-shadow .2s; }
   .pic > img:hover { border-color: var(--accent-line); box-shadow: var(--shadow); }
-  .atts.many .pic > img { max-width: 240px; max-height: 180px; border-radius: 10px; }
+  .atts.many .pic > img { max-width: min(240px, 40vw); max-height: 180px; border-radius: 10px; }
   .pic .pdl { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: #000a; color: #fff; border: 1px solid #fff3; opacity: 0; transition: opacity .15s; }
   .pic .pdl svg { width: 16px; height: 16px; }
   .pic:hover .pdl, .pic:focus-within .pdl { opacity: 1; }
@@ -672,7 +672,7 @@
       </div>
     </div>
     <div class="side-sites"><a class="btn sm" href="{{PORTAL_URL}}">kiet.tech</a><a class="btn sm" href="{{STUDY_URL}}">Study ↗</a></div>
-    <div class="me"><div class="av sm" id="meAv"></div><div class="who"><b id="meName"></b><span id="ver"></span></div><button class="icon-btn" id="updBtn" title="Check for updates" data-i="refresh"></button><button class="icon-btn" id="settingsBtn2" title="Settings" data-i="sliders"></button></div>
+    <div class="me"><div class="av sm" id="meAv"></div><div class="who"><b id="meName"></b><span id="ver"></span><span id="dver" hidden></span></div><button class="icon-btn" id="updBtn" title="Check for updates" data-i="refresh"></button><button class="icon-btn" id="settingsBtn2" title="Settings" data-i="sliders"></button></div>
     <div id="sideResize" title="Drag to resize"></div>
   </nav>
 
@@ -1116,6 +1116,8 @@ function glide(list) {
 }
 function renderSide() {
   $('#ver').textContent = (S.version ? 'v' + S.version : '') + (S.human ? ' · @' + S.human : '');
+  // Inside Crosstalk Desktop: the app's own version on the line below.
+  if (window.crosstalkDesktop?.version) { $('#dver').textContent = 'Desktop ' + window.crosstalkDesktop.version; $('#dver').hidden = false; }
   const mine = profileOf(S.human);
   $('#meName').innerHTML = esc(mine?.display || S.human) + ownerTag(S.human);
   setHtml('#meAv', mine?.avatar ? `<img src="${fileUrl(mine.avatar)}" alt="">` : esc((mine?.display || S.human || 'y')[0].toUpperCase())); $('#meAv').style.setProperty('--h', hue(S.human));
