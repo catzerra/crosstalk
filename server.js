@@ -916,8 +916,9 @@ async function handleApi(req, res, url, me) {
         const name = cleanName(body.name);
         const e = userBots.list(ME).find((b) => b.name === name);
         if (!e) throw httpError(400, `You have no AI agent named @${name}`);
-        // Codex can read files on the server: members get it only when the owner allows Codex for members.
-        if (BOT_KINDS[e.kind]?.risky && !userBots.settings.memberCodex && (body.people ?? []).length) throw httpError(400, 'Codex agents can be shared only when the hub owner lets members add Codex agents');
+        // Codex can read files on the server: a member shares one only when the owner allows Codex for members;
+        // the hub owner can always share their own.
+        if (BOT_KINDS[e.kind]?.risky && !isOwner && !userBots.settings.memberCodex && (body.people ?? []).length) throw httpError(400, 'Codex agents can be shared only when the hub owner lets members add Codex agents');
         const shared = try400(() => userBots.share(ME, name, body.people, (n) => n === HUMAN || users.has(n)));
         broadcastState();
         return send(res, 200, { ok: true, shared });

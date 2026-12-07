@@ -107,16 +107,19 @@ try {
   await until(async () => (await bob.req('/api/messages?room=' + encodeURIComponent(dm))).data.some((m) => m.from === 'helper-bob'));
   ok('it answers its owner in their direct message');
 
-  // Nobody else can talk to it, and it ignores @mentions in shared rooms.
+  // Nobody else can talk to it: not in a DM, and not by @mentioning it in a room (or with @everyone).
   assert.equal((await carol.req('/api/messages', { room: 'dm:carol+helper-bob', text: 'hi' })).status, 403);
   const before = (await owner.req('/api/messages?room=general')).data.length;
-  await bob.req('/api/messages', { room: 'general', text: '@helper-bob are you there?' });
   await carol.req('/api/messages', { room: 'general', text: '@helper-bob answer me' });
+  await owner.req('/api/messages', { room: 'general', text: '@everyone hello' });
   await sleep(600);
-  const general = (await owner.req('/api/messages?room=general')).data;
-  assert.equal(general.length, before + 2);
-  assert.ok(!general.some((m) => m.from === 'helper-bob'));
-  ok("others can't DM it; it stays out of shared rooms even when @mentioned");
+  let general = (await owner.req('/api/messages?room=general')).data;
+  assert.ok(!general.slice(before).some((m) => m.from === 'helper-bob'));
+  // Its owner can @mention it in a room; everyone there sees the reply.
+  await bob.req('/api/messages', { room: 'general', text: '@helper-bob are you there?' });
+  general = await until(async () => { const g = (await owner.req('/api/messages?room=general')).data; return g.slice(before).some((m) => m.from === 'helper-bob') && g; });
+  assert.equal(general.slice(before).filter((m) => m.from === 'helper-bob').length, 1);
+  ok("others can't DM it or @mention it; its owner @mentions it in a room");
 
   // Workshops and plans can't pull it in.
   assert.notEqual((await owner.req('/api/plan', { room: 'general', goal: 'x', lead: 'helper-bob' })).status, 200);
@@ -136,6 +139,10 @@ try {
   const cdm = 'dm:carol+helper-bob';
   assert.equal((await carol.req('/api/messages', { room: cdm, text: 'hi from carol' })).status, 200);
   await until(async () => (await carol.req('/api/messages?room=' + encodeURIComponent(cdm))).data.some((m) => m.from === 'helper-bob'));
+  // Carol can @mention it in a room now, too.
+  const g0 = (await carol.req('/api/messages?room=general')).data.filter((m) => m.from === 'helper-bob').length;
+  await carol.req('/api/messages', { room: 'general', text: '@helper-bob hi from the room' });
+  await until(async () => (await carol.req('/api/messages?room=general')).data.filter((m) => m.from === 'helper-bob').length === g0 + 1);
   const bobPeek = await bob.req('/api/messages?room=' + encodeURIComponent(cdm));
   assert.ok(bobPeek.status !== 200 || !bobPeek.data.length, "the owner doesn't read Carol's chats");
   assert.equal((await owner.req('/api/messages', { room: 'dm:owner+helper-bob', text: 'me too' })).status, 403);
@@ -143,7 +150,11 @@ try {
   assert.equal((await bob.req('/api/mybots', { action: 'share', name: 'helper-bob', people: [] })).status, 200);
   assert.ok(!(await carol.req('/api/state')).data.agents.some((a) => a.name === 'helper-bob'));
   assert.equal((await carol.req('/api/messages', { room: cdm, text: 'still there?' })).status, 403);
-  ok('owners share their agents with chosen people, who use them in their own DM; unsharing ends it');
+  const gU = (await owner.req('/api/messages?room=general')).data.filter((m) => m.from === 'helper-bob').length;
+  await carol.req('/api/messages', { room: 'general', text: '@helper-bob and now?' });
+  await sleep(600);
+  assert.equal((await owner.req('/api/messages?room=general')).data.filter((m) => m.from === 'helper-bob').length, gU, 'unshared: ignores her room @mentions');
+  ok('owners share their agents with chosen people, who use them in their DM or by @mention in rooms; unsharing ends it');
 
   // The key is stored encrypted.
   const stored = fs.readFileSync(path.join(tmp, 'data', 'userbots.json'), 'utf8');
@@ -165,7 +176,16 @@ try {
   for (const url of ['http://api.example.com/v1', 'https://127.0.0.1/v1', 'https://localhost:7777', 'https://10.0.0.5/v1', 'https://[::1]/v1', 'https://metadata.internal/v1']) {
     assert.equal((await bob.req('/api/mybots', { action: 'add', kind: 'custom', name: 'c' + passed, apiKey: 'k', model: 'm', baseUrl: url })).status, 400, url);
   }
-  ok('Codex for members only when the owner allows it; custom endpoints must be public https');
+  // The hub owner shares their own Codex (ChatGPT) agent even with the members switch off; members can't.
+  assert.equal((await owner.req('/api/mybots', { action: 'add', kind: 'codex', name: 'gpt', apiKey: 'sk-test' })).status, 200);
+  assert.equal((await bob.req('/api/mybots', { action: 'share', name: 'cx-bob', people: ['carol'] })).status, 200, 'switch is on here');
+  assert.equal((await owner.req('/api/mybots', { action: 'settings', memberCodex: false })).status, 200);
+  assert.equal((await bob.req('/api/mybots', { action: 'share', name: 'cx-bob', people: ['carol'] })).status, 400, 'members need the switch');
+  const og = (await owner.req('/api/state')).data.mybots.find((b) => b.kind === 'codex');
+  const osh = await owner.req('/api/mybots', { action: 'share', name: og.name, people: ['carol'] });
+  assert.equal(osh.status, 200, osh.text);
+  assert.ok((await carol.req('/api/state')).data.agents.some((a) => a.name === og.name && a.sharedBy === 'owner'));
+  ok('Codex for members only when the owner allows it; the owner always shares theirs; custom endpoints must be public https');
 
   // Names can't take a person's or another agent's name.
   assert.equal((await carol.req('/api/mybots', { action: 'add', kind: 'echo', name: 'helper-bob', apiKey: 'k' })).status, 200); // becomes helper-bob-carol
@@ -244,13 +264,16 @@ try {
     b.status = 'ready';
     await unit.respond(b, 'dm:alice+cc-alice').catch(() => {});
     await unit.respond(b, 'dm:cc-alice+dave').catch(() => {});
-    assert.deepEqual(asked.cc, ['owner'], "PC tools only on the owner's turn");
+    b.askers.set('general', 'alice');
+    await unit.respond(b, 'general').catch(() => {});
+    assert.deepEqual(asked.cc, ['owner'], "PC tools only on the owner's turn in her DM, never in a room");
     assert.deepEqual(asked.brief, ['owner']);
+    assert.equal(b.inRoom, undefined, 'the room view never writes to the agent');
     assert.equal(b.guest, undefined, 'the guest view never writes to the agent');
     await sleep(300);
     store.saveNow();
   }
-  ok("a shared person's turn never gets the owner's PC tools; shares survive a restart");
+  ok("a shared person's turn or a room turn never gets the owner's PC tools; shares survive a restart");
 
   console.log(`mybots: all ${passed} checks passed`);
 } catch (e) {
