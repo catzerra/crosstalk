@@ -672,7 +672,7 @@
       </div>
     </div>
     <div class="side-sites"><a class="btn sm" href="{{PORTAL_URL}}">kiet.tech</a><a class="btn sm" href="{{STUDY_URL}}">Study ↗</a></div>
-    <div class="me"><div class="av sm" id="meAv"></div><div class="who"><b id="meName"></b><span id="ver"></span></div><button class="icon-btn" id="getApp" title="Get the Crosstalk app" data-i="down" hidden></button><button class="icon-btn" id="settingsBtn2" title="Settings" data-i="sliders"></button></div>
+    <div class="me"><div class="av sm" id="meAv"></div><div class="who"><b id="meName"></b><span id="ver"></span></div><button class="icon-btn" id="updBtn" title="Check for updates" data-i="refresh"></button><button class="icon-btn" id="settingsBtn2" title="Settings" data-i="sliders"></button></div>
     <div id="sideResize" title="Drag to resize"></div>
   </nav>
 
@@ -1377,7 +1377,6 @@ function connect() {
     if (botsChanged && $('#setDlg').open && (setTab === 'agents' || setTab === 'accounts')) renderSettings();
     if ($('#adminLink')) $('#adminLink').hidden = S.role ? S.role !== 'admin' : false;
     if ($('#findPeople')) $('#findPeople').hidden = Boolean(S.users && S.role !== 'admin');
-    if ($('#getApp')) $('#getApp').hidden = !S.users || matchMedia('(display-mode: standalone)').matches || seamless();
     hideSplash();
   };
   es.addEventListener('state', (e) => onState(JSON.parse(e.data)));
@@ -2635,7 +2634,29 @@ async function getApp() {
     ok: 'Got it',
   });
 }
-document.addEventListener('click', (e) => { if (e.target.closest('#getApp, #getApp2')) getApp(); });
+document.addEventListener('click', (e) => { if (e.target.closest('#getApp2')) getApp(); });
+
+// "Check for updates" (next to Settings, bottom left). In Crosstalk Desktop it checks for a newer app,
+// downloads it and offers the restart; in a browser it reloads, which always brings the newest site.
+async function checkUpdates() {
+  const d = window.crosstalkDesktop;
+  if (!d) { toast('Loading the newest version…'); setTimeout(() => location.reload(), 300); return; }
+  if (!d.checkUpdates) { toast(`Crosstalk Desktop ${d.version}: use the tray icon → Check for updates (this button works from version 1.5).`); return; }
+  const btn = $('#updBtn'), ic = btn.querySelector('svg');
+  btn.disabled = true; ic?.classList.add('spin');
+  try {
+    let st = await d.checkUpdates();
+    for (let i = 0; i < 40 && st && ['idle', 'checking'].includes(st.state); i++) { await new Promise((r) => setTimeout(r, 500)); st = await d.updateState(); }
+    if (!st || st.state === 'dev') toast('Updates only work in the installed app');
+    else if (st.state === 'latest') toast(`You have the newest Crosstalk Desktop (${st.current})`, 'ok');
+    else if (st.state === 'downloading') toast(`Downloading Crosstalk Desktop ${st.version}… ${st.percent}%. You'll be asked to restart when it's ready.`);
+    else if (st.state === 'ready') { if (await ask({ title: `Crosstalk Desktop ${st.version} is ready`, text: 'Restart now to update? The app comes back by itself in a few seconds.', ok: 'Restart and update' })) d.installUpdate(); }
+    else if (st.state === 'error') toast(`Update check failed: ${st.error || 'unknown error'}`, 'bad');
+    else toast('Still checking for updates… the tray icon shows the result.');
+  } catch (err) { showError(err); }
+  finally { btn.disabled = false; ic?.classList.remove('spin'); }
+}
+$('#updBtn')?.addEventListener('click', checkUpdates);
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-setrole]');
   if (!b) return;

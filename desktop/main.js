@@ -270,6 +270,20 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
   });
+  // The page's "Check for updates" button: only Crosstalk's own windows (not the PC tools window).
+  const fromApp = (e) => [...windows.values()].some((w) => !w.isDestroyed() && w.webContents === e.sender);
+  const updState = () => (updater ? { ...updater.st } : { state: 'dev' });
+  ipcMain.handle('update:check', (e) => {
+    if (!fromApp(e)) return null;
+    // Forget an old "latest" so the page waits for this check's answer.
+    if (updater && !['downloading', 'ready', 'dev'].includes(updater.st.state)) updater.st.state = 'checking';
+    updater?.check();
+    return updState();
+  });
+  ipcMain.handle('update:state', (e) => (fromApp(e) ? updState() : null));
+  ipcMain.on('update:install', (e) => {
+    if (fromApp(e)) updater?.install();
+  });
   ipcMain.on('pctools:open', (e) => {
     try {
       if (allowedOrigin(new URL(e.senderFrame?.url ?? ''))) openPcTools();
