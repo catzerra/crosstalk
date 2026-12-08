@@ -80,6 +80,8 @@ const env = {
   CROSSTALK_TOKEN: '',
   CROSSTALK_PUBLIC_URL: '',
   CROSSTALK_TRUST_PROXY: '1',
+  // Many logins come from one address here; test/ratelimit.js checks the login limit itself.
+  CROSSTALK_RATELIMIT_LOGIN: '1000/5m',
   CROSSTALK_SMTP_HOST: '127.0.0.1',
   CROSSTALK_SMTP_PORT: String(smtp.address().port),
   CROSSTALK_SMTP_TLS: 'off',

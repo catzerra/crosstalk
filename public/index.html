@@ -1036,10 +1036,13 @@ function toLogin() {
   try { saveDraft(); } catch {}
   location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search + location.hash);
 }
+// The hub's rate limits answer 429 with Retry-After (seconds).
+const slowDown = (data, after) => data.error || `Slow down, try again in ${Number(after) || data.retryAfter || 'a few'} s.`;
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? { headers: AUTH } : { method: 'POST', headers: { ...AUTH, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.login) toLogin();
+  if (res.status === 429) throw new Error(slowDown(data, res.headers.get('retry-after')));
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
@@ -1199,7 +1202,7 @@ function uploadPending(item, file, render) {
       let d = {}; try { d = JSON.parse(xhr.responseText); } catch {}
       if (xhr.status === 401 && d.login) toLogin();
       if (xhr.status >= 200 && xhr.status < 300) { item.id = d.id; item.mime = d.mime; item.pct = 100; render(); resolve(item); }
-      else { item.err = d.error || xhr.statusText || 'Upload failed'; render(); reject(new Error(`${item.name}: ${item.err}`)); }
+      else { item.err = xhr.status === 429 ? slowDown(d, xhr.getResponseHeader('retry-after')) : d.error || xhr.statusText || 'Upload failed'; render(); reject(new Error(`${item.name}: ${item.err}`)); }
     };
     xhr.onerror = () => { item.err = 'Upload failed'; render(); reject(new Error(`${item.name}: upload failed`)); };
     xhr.send(file);

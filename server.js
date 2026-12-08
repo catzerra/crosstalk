@@ -24,6 +24,7 @@ import { SignIns } from './lib/signin.js';
 import { PcLink } from './lib/pclink.js';
 import { Mailer, cleanEmail } from './lib/mailer.js';
 import { Google } from './lib/google.js';
+import { RateLimiter, parseLimit } from './lib/ratelimit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // CROSSTALK_ENV_FILE: another .env (the tests use it so they never touch yours)
@@ -484,6 +485,37 @@ function clientIp(req) {
   }
   return req.socket.remoteAddress || '';
 }
+// ---------- rate limits (lib/ratelimit.js; README → Safety → Rate limits) ----------
+// Token buckets, in memory: "10/5m" allows a burst of 10, then one more every 30 seconds.
+// CROSSTALK_RATELIMIT=0 turns them all off; each tier also takes "0" or "off" on its own.
+const RATE_ON = !['0', 'off', 'false'].includes(String(process.env.CROSSTALK_RATELIMIT ?? '').trim().toLowerCase());
+const tier = (env, def) => {
+  const l = RATE_ON ? parseLimit(process.env[env], def) : null;
+  return l ? new RateLimiter(l) : null;
+};
+const limits = {
+  login: tier('CROSSTALK_RATELIMIT_LOGIN', '10/5m'), // per address: log in, sign up, setup code, access code, invites, resets
+  messages: tier('CROSSTALK_RATELIMIT_MESSAGES', '30/10s'), // per person or agent: posting (web and MCP send_message / ask_agent)
+  uploads: tier('CROSSTALK_RATELIMIT_UPLOADS', '20/1m'), // per person: files, profile pictures, backgrounds
+  bots: tier('CROSSTALK_RATELIMIT_BOTS', '5/1m'), // per person or agent: workshops and plans (they make the bots work)
+  api: tier('CROSSTALK_RATELIMIT_API', '1200/1m'), // per address: every /api/* and /mcp request (not /api/events)
+};
+// Behind a proxy every request comes from 127.0.0.1, so only a hub that isn't behind one trusts loopback.
+const BEHIND_PROXY = TRUST_PROXY || PUBLIC_URLS.length > 0;
+const isLoopbackIp = (ip) => ip === '::1' || /^(::ffff:)?127\./.test(ip);
+// Your own PC on a local hub: no limits except the login ones.
+const unthrottled = (req) => !BEHIND_PROXY && isLoopbackIp(req.socket.remoteAddress || '');
+const waitText = (sec) => (sec < 90 ? `${sec} s` : `${Math.ceil(sec / 60)} min`);
+const tooMany = (sec, msg) => Object.assign(httpError(429, msg || `Slow down, try again in ${waitText(sec)}.`), { retryAfter: sec });
+// Throws a 429 (with Retry-After) when key has used up its tier.
+function rateLimit(name, key, req) {
+  const l = limits[name];
+  if (!l || (name !== 'login' && unthrottled(req))) return;
+  const wait = l.take(key);
+  if (wait) throw tooMany(wait, name === 'login' ? `Too many attempts from your address. Try again in ${waitText(wait)}.` : '');
+}
+if (RATE_ON && PUBLIC_URLS.length && !TRUST_PROXY) console.warn('[ratelimit] CROSSTALK_PUBLIC_URL is set without CROSSTALK_TRUST_PROXY=1: behind a proxy every visitor has the same address, so the per-address limits (and IP bans) hit everyone at once.');
+
 // Slow down password guessing: 10 failed logins per address (IPv6: per /64) and 30 per account, per 15 minutes.
 const loginFails = new Map();
 const ipKey = (ip) => 'ip:' + (ip.includes(':') && !ip.startsWith('::ffff:') ? ip.split(':').slice(0, 4).join(':') : ip);
@@ -569,6 +601,8 @@ function nameFree(n) {
   return '';
 }
 
+// /api/auth/* POSTs that count against the login rate limit (logout, me and signed-in changes don't).
+const AUTH_TRIES = new Set(['login', 'signup', 'setup', 'gate', 'register', 'reset', 'email/confirm', 'forgot']);
 // /api/auth/*: log in and out, create the owner account, join with an invite. No login needed for these.
 async function handleAuth(req, res, url) {
   const p = url.pathname.slice('/api/auth/'.length);
@@ -585,11 +619,13 @@ async function handleAuth(req, res, url) {
     }
     return send(res, 200, { users: true, name: me.name, role: me.role, via: me.via, hasKey: Boolean(users.get(me.name)?.keyHash), ...users.emailInfo(me.name), mail: mailOn(), googleReady: googleOn() });
   }
+  const ip = clientIp(req);
+  // Strict per-address limit on everything that checks a password, code, invite or token.
+  if ((req.method === 'GET' && p === 'invite') || (req.method === 'POST' && AUTH_TRIES.has(p))) rateLimit('login', ipKey(ip), req);
   if (req.method === 'GET' && p === 'invite') {
     const i = users.checkInvite(url.searchParams.get('code'));
     return send(res, 200, { ok: Boolean(i), by: i?.by ?? null });
   }
-  const ip = clientIp(req);
   const gatePassed = () => users.count() === 0 || users.gateOk(cookieOf(req, GATE_COOKIE));
   const redirect = (location, cookies = []) => {
     res.writeHead(302, { location, 'cache-control': 'no-store', 'set-cookie': [gstateCookie('', 0), ...cookies] });
@@ -602,6 +638,11 @@ async function handleAuth(req, res, url) {
     const me = link ? whoIs(req, url) : null;
     if (link && me?.via !== 'session') return redirect('/login');
     if (!loginAllowed(ip)) return redirect('/login#error=' + encodeURIComponent('Too many tries. Wait 15 minutes.'));
+    try {
+      rateLimit('login', ipKey(ip), req);
+    } catch (e) {
+      return redirect('/login#error=' + encodeURIComponent(e.message));
+    }
     let go;
     try {
       go = google.start(linkBase() + '/api/auth/google/callback', { link: me?.name ?? '', invite: String(url.searchParams.get('invite') ?? '').slice(0, 100), next: safeNext(url.searchParams.get('next')) });
@@ -905,6 +946,7 @@ async function handleMcp(req, res, url, me) {
     hint: url.searchParams.get('agent') || req.headers['x-agent-name'],
     signal: ac.signal,
     account: USERS_MODE ? me.name : null,
+    throttle: unthrottled(req) ? null : (kind, agent) => limits[kind]?.take('a:' + agent) ?? 0,
   });
   if (res.destroyed) return;
   if (out.status === 202) {
@@ -1080,6 +1122,9 @@ async function handleApi(req, res, url, me) {
     throw httpError(404, 'Not found');
   }
   if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+  if (p === '/api/background' || p === '/api/profile/image' || p === '/api/upload') rateLimit('uploads', 'u:' + ME, req);
+  else if (p === '/api/messages') rateLimit('messages', 'u:' + ME, req);
+  else if (p === '/api/workshop' || p === '/api/roundtable' || p === '/api/plan') rateLimit('bots', 'u:' + ME, req);
   if (p === '/api/background') return saveBackground(req, res);
   if (p === '/api/profile/image') return saveProfileImage(req, res, url, me);
   if (p === '/api/upload') return uploadFile(req, res, url);
@@ -2045,6 +2090,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return res.end('<!doctype html><meta charset="utf-8"><title>Crosstalk</title><body style="font:16px system-ui;background:#0a1124;color:#cfd8ef;display:grid;place-items:center;height:100vh;margin:0"><p>This address is banned from this Crosstalk hub.</p>');
     }
+    // A loose per-address ceiling on the API and MCP against floods (the live stream and pages are not counted).
+    if ((url.pathname.startsWith('/api/') || url.pathname === '/mcp') && url.pathname !== '/api/events') rateLimit('api', ipKey(clientIp(req)), req);
     if (url.pathname.startsWith('/api/auth/')) return await handleAuth(req, res, url);
     if (url.pathname === '/mcp') {
       const me = whoIs(req, url);
@@ -2127,7 +2174,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: 'Not found' });
   } catch (e) {
     if (!e.status) console.error(e);
-    if (!res.headersSent) send(res, e.status ?? 500, { error: e.message });
+    if (!res.headersSent) send(res, e.status ?? 500, { error: e.message, ...(e.retryAfter ? { retryAfter: e.retryAfter } : {}) }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
     else res.end();
   }
 });
