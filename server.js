@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, NAME_FONTS, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { Organizer } from './lib/organizer.js';
@@ -336,7 +336,29 @@ function broadcast(event, data) {
     return;
   }
   const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) if (!data?.room || canSeeRoom(res.viewer, data.room)) res.write(chunk);
+  for (const res of clients) {
+    if (event === 'typing' && data.person && res.viewer?.name === data.agent) continue; // not your own typing
+    if (!data?.room || canSeeRoom(res.viewer, data.room)) res.write(chunk);
+  }
+}
+// People typing in the message box (POST /api/typing): "name\nroom" → { timer, sent }. The page pings at most
+// every ~3 s while you type and stops on send, blur or an empty box; a ping missed for TYPING_TTL ends it here,
+// so an indicator never sticks. Shown only to people who can see the room (broadcast filters per viewer).
+const TYPING_TTL = 6000;
+const typingNow = new Map();
+function setTyping(name, room, on) {
+  const key = name + '\n' + room, t = typingNow.get(key);
+  if (t) clearTimeout(t.timer);
+  if (!on) {
+    if (!t) return;
+    typingNow.delete(key);
+    return store.emit('typing', { agent: name, room, on: false, person: true });
+  }
+  const now = Date.now(), fresh = !t || now - t.sent >= 2000; // repeat pings refresh the timer, re-announce at most every 2 s
+  const timer = setTimeout(() => setTyping(name, room, false), TYPING_TTL);
+  timer.unref?.();
+  typingNow.set(key, { timer, sent: fresh ? now : t.sent });
+  if (fresh) store.emit('typing', { agent: name, room, on: true, person: true });
 }
 let stateTimer = null;
 const broadcastState = () => {
@@ -1161,7 +1183,19 @@ async function handleApi(req, res, url, me) {
       const to = body.to ? cleanName(body.to) : null;
       store.touchAgent(ME);
       if (!room.startsWith('dm:') && !store.state.rooms[room]) store.ensureRoom(room, undefined, ME); // writing in a new room makes it yours
+      setTyping(ME, room, false);
       return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments, gif }));
+    }
+    // You are typing in a room's message box ({ room, on }): others who can see the room get "@you is typing…".
+    case '/api/typing': {
+      const room = normRoom(body.room);
+      if (!room) throw httpError(400, 'Bad room name');
+      if (!canSeeRoom(me, room)) throw httpError(403, 'That conversation is private');
+      const dm = room.startsWith('dm:') ? room.slice(3).split('+') : null;
+      if (USERS_MODE && dm && !dm.includes(ME)) throw httpError(403, 'You can only write in your own direct messages');
+      if (!dm && !store.state.rooms[room]) return send(res, 200, { ok: false });
+      setTyping(ME, room, body.on !== false);
+      return send(res, 200, { ok: true });
     }
     // Star / unstar a KLIPY GIF for yourself: { gif, on }. Answers with your whole favourites list.
     case '/api/gifs/fav':
@@ -1414,7 +1448,11 @@ async function handleApi(req, res, url, me) {
     case '/api/profile': {
       const name = profileTarget(body.name, me);
       const patch = {};
-      for (const k of ['display', 'about', 'color', 'songTitle', 'songArtist', 'songAlbum', 'connections', 'backdropOpacity']) if (body[k] !== undefined) patch[k] = body[k];
+      for (const k of ['display', 'about', 'color', 'songTitle', 'songArtist', 'songAlbum', 'connections', 'backdropOpacity', 'nameFont', 'nameColor', 'typingText']) if (body[k] !== undefined) patch[k] = body[k] ?? '';
+      // Name style: a font from the list and a #rrggbb colour ('' = the default look). Typing text: plain text.
+      if (patch.nameFont && !NAME_FONTS.includes(patch.nameFont)) throw httpError(400, `Name font must be one of: ${NAME_FONTS.join(', ')}`);
+      if (patch.nameColor && !/^#[0-9a-f]{6}$/i.test(String(patch.nameColor))) throw httpError(400, 'Name colour must look like #rrggbb');
+      if (patch.typingText !== undefined && typeof patch.typingText !== 'string') throw httpError(400, 'Typing text must be text');
       for (const k of PROFILE_IMAGES) if (body[k] === '' || body[k] === null) patch[k] = '';
       return send(res, 200, store.setProfile(name, patch));
     }
