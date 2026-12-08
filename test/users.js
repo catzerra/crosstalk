@@ -388,6 +388,12 @@ try {
   assert.equal((await owner.req('/api/admin/users')).data.users.some((u) => u.username === 'x'), true);
   ok('only the owner makes admins; names 3-30 for others, anything for the owner');
 
+  // A retired name that never sent or got a message can be taken again; one with DMs (carol) can't.
+  assert.equal((await owner.req('/api/admin/users/rename', { username: 'x', to: 'dan' })).status, 200);
+  assert.equal((await owner.req('/api/admin/users/rename', { username: 'dan', to: 'carol' })).status, 400);
+  assert.equal((await owner.req('/api/admin/users')).data.users.some((u) => u.username === 'dan'), true);
+  ok('unused retired names can be taken again; ones with history stay retired');
+
   // IP bans.
   const eve = new Client('198.51.100.7');
   const inv5 = (await owner.req('/api/admin/users/invite', { role: 'member' })).data.code;

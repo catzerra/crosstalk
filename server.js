@@ -98,6 +98,8 @@ config.humanName = HUMAN;
 const store = new Store(DATA);
 const human = store.touchAgent(HUMAN, { kind: 'human', description: 'The person running this hub (web UI)' });
 const users = USERS_MODE ? new Users(DATA) : null;
+// A retired name stays blocked only while it has history (messages, DMs, private rooms).
+if (users) users.nameUsed = (n) => store.nameUsed(n);
 // Email (password reset, confirming an address) and "Sign in with Google": both off until set in .env.
 const mailer = new Mailer();
 const google = new Google();
@@ -596,7 +598,7 @@ function nameForGoogle(g) {
 function nameFree(n) {
   if (!n) return 'Pick a username';
   if (new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', 'admin', ...bots.names()]).has(n)) return `@${n} is reserved`;
-  if (n === HUMAN || users.has(n) || users.isRetired(n) || users.agentOwner(n)) return `@${n} is already taken`;
+  if (n === HUMAN || users.has(n) || users.blocksName(n) || users.agentOwner(n)) return `@${n} is already taken`;
   if (store.agents.has(n) && store.agents.get(n).kind !== 'human') return `@${n} is already used by an agent here`;
   return '';
 }
