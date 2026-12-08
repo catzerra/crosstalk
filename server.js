@@ -1862,8 +1862,11 @@ async function handleAdmin(req, res, url, me) {
       return send(res, 200, connectorInfo());
     // Extra ChatGPT accounts for the Codex bots (Settings → Accounts in the chat).
     case 'accounts/add': {
-      const a = tryOr400(() => accounts.add({ label: body.label, home: body.home, provider: body.provider === 'claude' ? 'claude' : 'codex' }));
-      return send(res, 200, { ok: true, id: a.id });
+      // A folder of your choice (e.g. one already signed in with `codex login`) only on a hub without
+      // accounts (a PC): on a server, admins must not point the bots at arbitrary server folders.
+      if (USERS_MODE && body.home) throw httpError(400, 'On a hub with accounts, sign in from the browser instead of picking a folder');
+      const a = tryOr400(() => accounts.add({ label: body.label, home: body.home, existing: Boolean(body.existing), provider: body.provider === 'claude' ? 'claude' : 'codex' }));
+      return send(res, 200, { ok: true, id: a.id, signedIn: accounts.signedIn(a) });
     }
     case 'accounts/update':
       if (!accounts.get(String(body.id ?? '')) || accounts.get(String(body.id)).owner) throw httpError(404, 'No such account');

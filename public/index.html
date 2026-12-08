@@ -1816,12 +1816,17 @@ async function addAccount(provider = 'codex', scope = 'hub') {
   const name = PROV_NAME[provider];
   const list = (scope === 'hub' ? S.accounts : S.mysignins)?.[provider] || [];
   const what = provider === 'claude' ? 'Claude Code' : 'Codex';
-  const v = await ask({ title: `Add a ${name} account`, text: `${what} agents${scope === 'mine' ? ' of yours' : ''} share their work between the signed-in ${name} accounts and skip one that hits its usage limit until it resets.<br><br>Next you sign in from this browser; use the ${name} account you want to add.`, fields: [{ label: 'Name', value: `${name} ${list.length + 1}` }], ok: 'Add and sign in' });
+  // A hub on a PC can also use a folder that is already signed in (e.g. ~/.codex-work from `codex login`).
+  const folder = scope === 'hub' && S.users === false;
+  const env = provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME', eg = provider === 'claude' ? '~/.claude-work' : '~/.codex-work';
+  const v = await ask({ title: `Add a ${name} account`, text: `${what} agents${scope === 'mine' ? ' of yours' : ''} share their work between the signed-in ${name} accounts and skip one that hits its usage limit until it resets.<br><br>Next you sign in from this browser; use the ${name} account you want to add.${folder ? `<br><br>Already signed in on this PC with its own ${env} folder? Enter that folder and the hub uses it as it is, with no new sign-in.` : ''}`, fields: [{ label: 'Name', value: `${name} ${list.length + 1}` }, ...(folder ? [{ label: 'Folder that is already signed in (optional)', placeholder: eg }] : [])], ok: 'Add' });
   if (!v) return;
+  const home = (v[1] || '').trim();
   try {
-    const r = scope === 'hub' ? await api('/api/admin/accounts/add', { label: v[0], provider }) : await api('/api/signins', { action: 'add', label: v[0], provider });
+    const r = scope === 'hub' ? await api('/api/admin/accounts/add', { label: v[0], provider, ...(home ? { home, existing: true } : {}) }) : await api('/api/signins', { action: 'add', label: v[0], provider });
     setTimeout(renderSettings, 200);
-    signIn(r.id, v[0], provider);
+    if (home && r.signedIn) toast(`${v[0]} added; it uses the sign-in in ${home}`, 'ok');
+    else { if (home) toast(`${home} is not signed in yet; sign in now`); signIn(r.id, v[0], provider); }
   } catch (err) { showError(err); }
 }
 // ---------- sign in to a ChatGPT / Claude account from the browser (works on a hub without a screen) ----------

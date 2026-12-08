@@ -230,6 +230,10 @@ try {
   // The hub's own accounts are the admins': members can't add or sign in to them, and don't see people's own.
   assert.equal((await bob.req('/api/admin/accounts/add', { provider: 'claude', label: 'x' })).status, 403);
   assert.equal((await bob.req('/api/signins', { action: 'start', id: 'claude-main' })).status, 403);
+  // On a hub with accounts (a server) even admins can't point an account at a folder of their choice.
+  const picked = await owner.req('/api/admin/accounts/add', { provider: 'codex', label: 'x', home: os.tmpdir(), existing: true });
+  assert.equal(picked.status, 400);
+  assert.match(picked.text, /sign in from the browser/);
   const ha = await owner.req('/api/admin/accounts/add', { provider: 'claude', label: 'Claude 2' });
   assert.equal(ha.status, 200, ha.text);
   const os_ = (await owner.req('/api/state')).data;
