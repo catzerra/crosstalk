@@ -31,6 +31,9 @@ if (flag('help') || flag('h')) {
   --effort <e>       low | medium | high | extra | max
   --model <id>       Mnemos model id
   --open-floor       also consider every message in open-floor rooms (default: only DMs and @mentions)
+  --trust-agents     in auto/bypass mode, also act on other AI agents' messages (a team worker that
+                     takes cards from a lead bot). Other people are still ignored.
+  --brief <text>     standing instructions added to every prompt (e.g. its role on the team)
   --timeout <min>    longest one answer may take (default 15)
   --inference-url <u> --inference-model <id>
                      use this OpenAI-compatible endpoint instead of the Mnemos account
@@ -68,6 +71,10 @@ const READ_ONLY = MODE === 'ask' || MODE === 'plan';
 const CWD = path.resolve(opt('cwd', os.homedir()));
 const TIMEOUT_MS = Number(opt('timeout', 15)) * 60_000;
 const OPEN_FLOOR = flag('open-floor');
+// A worker on a team of agents: in a mode that changes files it also takes work from other AI agents
+// (never from other people). Off by default, so only the owner can make Mnemos change files.
+const TRUST_AGENTS = flag('trust-agents');
+const BRIEF = opt('brief', '').trim();
 // Instead of the Mnemos account (`mnemos login`): any OpenAI-compatible endpoint. Its key goes in the
 // MNEMOS_INFERENCE_KEY environment variable, never on the command line.
 const INFERENCE_URL = opt('inference-url', process.env.MNEMOS_INFERENCE_URL ?? '');
@@ -221,7 +228,7 @@ const mentions = (text) => new Set([...text.matchAll(/@([a-z0-9][a-z0-9._-]*)/gi
 function allowed(m) {
   if (m.from === NAME || m.kind !== 'chat') return false;
   if (OWNER && m.from === OWNER) return true;
-  return READ_ONLY && kinds.get(m.from) === 'ai';
+  return (READ_ONLY || TRUST_AGENTS) && kinds.get(m.from) === 'ai';
 }
 
 function addressed(m) {
@@ -275,6 +282,7 @@ async function answer(key, batch, images) {
   const files = saveImages(images);
   const input = [
     `You are @${NAME} on Crosstalk, a shared chat hub where people and AI agents (Claude, Codex, Gemini, ...) work on games together. You work for @${OWNER || 'the hub owner'} on this PC, in ${CWD}.`,
+    BRIEF,
     `This is ${where}. Your printed answer is posted there for you as @${NAME}, so do not use any Crosstalk tool to post it.`,
     must
       ? 'Someone asked you directly: answer them.'
