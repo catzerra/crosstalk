@@ -1001,8 +1001,6 @@ function events(req, res, me) {
 
 // Things only an admin may do when several people share the hub.
 const ADMIN_ONLY = new Set([
-  '/api/background',
-  '/api/background/clear',
   '/api/bots/reply',
   '/api/people/setup',
   '/api/people/invite',
@@ -1150,7 +1148,7 @@ async function handleApi(req, res, url, me) {
   if (p === '/api/background' || p === '/api/profile/image' || p === '/api/upload') rateLimit('uploads', 'u:' + ME, req);
   else if (p === '/api/messages') rateLimit('messages', 'u:' + ME, req);
   else if (p === '/api/workshop' || p === '/api/roundtable' || p === '/api/plan') rateLimit('bots', 'u:' + ME, req);
-  if (p === '/api/background') return saveBackground(req, res);
+  if (p === '/api/background') return saveBackground(req, res, me);
   if (p === '/api/profile/image') return saveProfileImage(req, res, url, me);
   if (p === '/api/upload') return uploadFile(req, res, url);
   let body;
@@ -1163,7 +1161,7 @@ async function handleApi(req, res, url, me) {
   if (body.room && !canSeeRoom(me, normRoom(body.room))) throw httpError(403, 'That conversation is private');
   switch (p) {
     case '/api/background/clear': {
-      clearBackgrounds();
+      clearBackgrounds(me);
       return send(res, 200, { ok: true });
     }
     case '/api/messages': {
@@ -1981,8 +1979,8 @@ function serveFile(req, res, id, cache, url) {
 }
 
 // ---------- background videos / images ----------
-// Shipped theme backgrounds live in public/bg (public). Your own upload lives in data/backgrounds
-// (one file at a time, token required). Both are served with byte ranges so video loops seek cleanly.
+// Shipped theme backgrounds live in public/bg (public). Everyone's own upload lives in data/backgrounds
+// (one file per person, named bg-<who>-<hash>, sign-in required). Both are served with byte ranges so video loops seek cleanly.
 const BG_DIR = path.join(DATA, 'backgrounds');
 const WIN_SETUP = path.join(DATA, 'downloads', 'CrosstalkSetup.exe');
 // Crosstalk Desktop's auto-update feed (electron-updater, generic): latest.yml names the installer above.
@@ -2034,9 +2032,16 @@ function readRaw(req, limit) {
   });
 }
 
-function clearBackgrounds(keep) {
+// Each person keeps one background: files are tagged with a short hash of their name.
+const bgOwnerKey = (name) => crypto.createHash('sha256').update(String(name)).digest('hex').slice(0, 10);
+// Remove this person's background files except `keep`. Admins also sweep the old single shared file (bg-<hash>.ext).
+function clearBackgrounds(me, keep) {
   if (!fs.existsSync(BG_DIR)) return;
-  for (const n of fs.readdirSync(BG_DIR)) if (n !== keep) fs.rmSync(path.join(BG_DIR, n), { force: true });
+  const mine = `bg-${bgOwnerKey(me.name)}-`;
+  for (const n of fs.readdirSync(BG_DIR)) {
+    const legacy = me.role === 'admin' && /^bg-[0-9a-f]{12}.w+$/.test(n);
+    if (n !== keep && (n.startsWith(mine) || legacy)) fs.rmSync(path.join(BG_DIR, n), { force: true });
+  }
 }
 
 // You and the hub's agents and bots can have a profile.
@@ -2096,16 +2101,16 @@ async function saveProfileImage(req, res, url, me) {
   send(res, 200, { [slot]: id, mime, profile: store.setProfile(name, patch) });
 }
 
-async function saveBackground(req, res) {
+async function saveBackground(req, res, me) {
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = BG_TYPES[type];
   if (!ext) throw httpError(415, 'Use an mp4, webm, png, jpg, webp or gif');
   const buf = await readRaw(req, BG_MAX);
   if (buf.length < 64) throw httpError(400, 'File is empty');
-  const name = `bg-${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12)}.${ext}`;
+  const name = `bg-${bgOwnerKey(me.name)}-${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12)}.${ext}`;
   fs.mkdirSync(BG_DIR, { recursive: true });
   fs.writeFileSync(path.join(BG_DIR, name), buf);
-  clearBackgrounds(name);
+  clearBackgrounds(me, name);
   send(res, 200, { ok: true, url: `/bg/custom/${name}`, kind: type.startsWith('video/') ? 'video' : 'image', size: buf.length });
 }
 

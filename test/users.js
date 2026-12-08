@@ -239,6 +239,28 @@ try {
   assert.equal((await bob.req('/api/workshop', { room: 'dm:echo1+owner', topic: 'x' })).status, 403);
   ok('DMs between people are private to them, for reading and writing');
 
+  // Everyone can set their own background file; one person's upload or clear never touches another's.
+  {
+    const upBg = (who, buf, type) => fetch(`${BASE}/api/background`, { method: 'POST', headers: { cookie: who.cookie, 'content-type': type }, body: buf }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+    const getBg = (who, u) => fetch(BASE + u, { headers: { cookie: who.cookie } }).then((r) => r.status);
+    const b1 = await upBg(bob, Buffer.alloc(500, 3), 'video/mp4');
+    assert.equal(b1.status, 200);
+    const c1 = await upBg(carol, Buffer.alloc(500, 4), 'image/png');
+    assert.equal(c1.status, 200);
+    assert.notEqual(b1.url, c1.url);
+    assert.equal(await getBg(bob, b1.url), 200);
+    assert.equal(await getBg(carol, c1.url), 200);
+    const b2 = await upBg(bob, Buffer.alloc(600, 5), 'image/png');
+    assert.equal(await getBg(bob, b1.url), 404); // bob's old file replaced
+    assert.equal(await getBg(carol, c1.url), 200); // carol's untouched
+    assert.equal((await bob.req('/api/background/clear', {})).status, 200);
+    assert.equal(await getBg(bob, b2.url), 404);
+    assert.equal(await getBg(carol, c1.url), 200);
+    assert.equal((await carol.req('/api/background/clear', {})).status, 200);
+    assert.equal(await getBg(carol, c1.url), 404);
+  }
+  ok('members upload their own background file; uploads and clears are per person');
+
   // Name style (font key + #rrggbb) and typing text: validated on the server, seen by everyone.
   assert.equal((await bob.req('/api/profile', { nameFont: 'comic; color:red' })).status, 400);
   assert.equal((await bob.req('/api/profile', { nameColor: 'red' })).status, 400);
