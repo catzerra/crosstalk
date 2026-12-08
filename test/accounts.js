@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { Accounts } from '../lib/accounts.js';
+import { Accounts, claudeWindows, codexWindows, codexSnapshot } from '../lib/accounts.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-accounts-'));
 let passed = 0;
@@ -63,6 +63,56 @@ ok("a person's own account can't use a folder of their choice");
 accounts.remove(a.id);
 assert.ok(fs.existsSync(path.join(work, 'auth.json')));
 ok('removing the account keeps the folder');
+
+// Usage windows: Claude Code's rate_limit_event and Codex's rate_limits.
+const soon = Math.floor(Date.now() / 1000) + 3600, later = soon + 86400;
+const cw = claudeWindows({ status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.04, resetsAt: soon, status: 'allowed' }, seven_day: { utilization: 0.55, resetsAt: later, status: 'allowed' } } });
+assert.deepEqual(cw, [{ key: '5h', used: 4, resetsAt: soon * 1000, hit: false }, { key: 'week', used: 55, resetsAt: later * 1000, hit: false }]);
+assert.equal(claudeWindows({ status: 'rejected', resetsAt: soon, unifiedWindows: { five_hour: { utilization: 1, resetsAt: soon, status: 'allowed' } } })[0].hit, true);
+assert.equal(claudeWindows(null), null);
+assert.deepEqual(codexWindows({ primary: { used_percent: 89, window_minutes: 300, resets_at: soon }, secondary: { used_percent: 100, window_minutes: 10080, resets_at: later } }), [
+  { key: '5h', used: 89, resetsAt: soon * 1000, hit: false },
+  { key: 'week', used: 100, resetsAt: later * 1000, hit: true },
+]);
+ok('usage windows are read from Claude and Codex');
+
+// A window at its limit marks the account limited until that window resets, once.
+fs.writeFileSync(path.join(b.home, 'auth.json'), '{}');
+accounts.noteWindows(b.id, cw);
+assert.equal(accounts.state(b), 'ready');
+accounts.noteWindows(b.id, [{ key: '5h', used: 100, resetsAt: soon * 1000, hit: true }]);
+let v = accounts.info().codex.find((x) => x.id === b.id);
+assert.equal(v.state, 'limited');
+assert.equal(v.coolUntil, soon * 1000);
+assert.equal(v.limitWindow, '5h');
+assert.ok(Math.abs(v.limitedAt - Date.now()) < 5000);
+assert.equal(v.today.limits, 1);
+accounts.noteWindows(b.id, [{ key: '5h', used: 100, resetsAt: soon * 1000, hit: true }]);
+assert.equal(accounts.info().codex.find((x) => x.id === b.id).today.limits, 1);
+assert.ok(!accounts.candidates(null, 'codex').includes(b));
+ok('a full usage window means "limit hit" until it resets');
+
+// "Try it now" forgets the limit; markLimited takes the exact reset time when the CLI gave one.
+accounts.update(b.id, { clearLimit: true });
+assert.equal(accounts.state(b), 'ready');
+accounts.markLimited(b.id, 'You have hit your usage limit', later * 1000);
+v = accounts.info().codex.find((x) => x.id === b.id);
+assert.equal(v.coolUntil, later * 1000);
+assert.equal(v.limitWindow, '');
+ok('markLimited uses the exact reset time');
+
+// Codex session files: the newest rate_limits in the newest day folder.
+const sess = path.join(tmp, 'codex-snap', 'sessions', '2026', '12', '08');
+fs.mkdirSync(sess, { recursive: true });
+fs.writeFileSync(path.join(sess, 'rollout-a.jsonl'), [
+  JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: 10, window_minutes: 300, resets_at: soon } } } }),
+  JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: 42, window_minutes: 300, resets_at: soon } } } }),
+  '',
+].join('\n'));
+const snap = codexSnapshot(path.join(tmp, 'codex-snap'));
+assert.equal(snap.windows[0].used, 42);
+assert.equal(codexSnapshot(path.join(tmp, 'nowhere')), null);
+ok('the newest Codex rate_limits are read from its session files');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\naccounts: ${passed} checks passed`);

@@ -603,6 +603,14 @@
   .acard:hover { border-color: color-mix(in srgb, var(--line) 40%, var(--text) 22%); transform: translateX(-2px); }
   .acard.live { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent), 0 10px 26px -16px rgba(var(--accent-rgb), .95); }
   .acard.off { opacity: .62; }
+  .acard.limited { border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: linear-gradient(90deg, color-mix(in srgb, var(--bad) 11%, transparent), color-mix(in srgb, var(--panel2) 72%, transparent) 70%); }
+  .acard.limited .ux { color: color-mix(in srgb, var(--bad) 70%, var(--text)); }
+  .umeter i.warn { background: var(--warn); }
+  .umeter i.bad { background: var(--bad); }
+  .umeter i.hit { background: repeating-linear-gradient(135deg, var(--bad) 0 6px, color-mix(in srgb, var(--bad) 62%, transparent) 6px 12px); }
+  .limitnote { display: flex; align-items: center; gap: 8px; margin: -2px 2px 10px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--bad);
+    background: color-mix(in srgb, var(--bad) 10%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent); }
+  .limitnote .i { width: 14px; height: 14px; flex: none; }
   .acard .av { width: 34px; height: 34px; border-radius: 9px; font-size: 15px; }
   .acard .who { flex: 1; min-width: 0; line-height: 1.25; }
   .acard .nm { font-weight: 700; font-size: 1.06em; cursor: pointer; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1623,7 +1631,8 @@ function connect() {
     const sig = JSON.stringify(S.profiles || {});
     const profsChanged = profSig && sig !== profSig;
     profSig = sig;
-    const bsig = JSON.stringify([S.mybots, S.botSettings, S.mysignins, S.mypc, (S.accounts?.codex || []).concat(S.accounts?.claude || []).map((a) => [a.id, a.label, a.state, a.enabled])]);
+    const bsig = JSON.stringify([S.mybots, S.botSettings, S.mysignins, S.mypc, (S.accounts?.codex || []).concat(S.accounts?.claude || []).map((a) => [a.id, a.label, a.state, a.enabled, a.coolUntil, a.usage?.at])]);
+    noteAccountLimits();
     const botsChanged = botSig !== null && bsig !== botSig;
     botSig = bsig;
     // After an update (or a username change) the hub serves a new page: load it, keeping any half-typed message.
@@ -1773,18 +1782,71 @@ const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute
 function accountStatus(a) {
   if (a.state === 'off') return ['off', 'Off', icon('circle')];
   if (a.state === 'signin') return ['bad', 'Sign in', icon('alert')];
-  if (a.state === 'limited') return ['wait', 'Limit · ' + hhmm(a.coolUntil), icon('clock')];
+  if (isLimited(a)) return ['bad', 'Limit hit', icon('clock')];
   return ['ok', 'Ready', icon('check')];
 }
+// At its usage limit right now (the hub's state, or the reset time has not passed yet on this clock).
+const isLimited = (a) => a.state === 'limited' && (!a.coolUntil || a.coolUntil > Date.now());
+// "14:30", "tomorrow 09:00", "Fri 09:00", plus "in 2h 5m".
+function resetParts(t) {
+  const d = new Date(t), now = new Date(), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(d) - day(now)) / 864e5);
+  const at = days <= 0 ? hhmm(t) : days === 1 ? 'tomorrow ' + hhmm(t) : d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hhmm(t);
+  const mins = Math.max(1, Math.ceil((t - Date.now()) / 6e4));
+  const left = mins < 60 ? `${mins}m` : mins < 1440 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
+  return [at, left];
+}
+const resetWhen = (t) => { const [at, left] = resetParts(t); return `${at} (in ${left})`; };
+// The plan's usage windows that are still running, e.g. "5h 89% · week 94%".
+const acctWindows = (a) => (a.usage?.windows || []).filter((w) => w.used != null && (!w.resetsAt || w.resetsAt > Date.now()));
 function accountLine(a) {
-  const t = a.today, tok = (t.input || 0) + (t.output || 0);
-  return `${t.calls} call${t.calls === 1 ? '' : 's'}${tok ? ' · ' + fmtN(tok) + ' tokens' : ''}${t.limits ? ` · hit limit ${t.limits}×` : ''} today`;
+  if (isLimited(a)) { const [at, left] = a.coolUntil ? resetParts(a.coolUntil) : []; return `${left ? `Back in ${left} · ${at}` : 'Back soon'} · ${a.limitWindow ? a.limitWindow + ' ' : ''}limit hit${a.limitedAt ? ' ' + hhmm(a.limitedAt) : ''}`; }
+  const t = a.today, tok = (t.input || 0) + (t.output || 0), w = acctWindows(a);
+  return `${w.length ? w.map((x) => `${x.key} ${Math.round(x.used)}%`).join(' · ') + ' · ' : ''}${t.calls} call${t.calls === 1 ? '' : 's'}${tok ? ' · ' + fmtN(tok) + ' tokens' : ''}${t.limits ? ` · hit limit ${t.limits}×` : ''} today`;
+}
+function accountTitle(a) {
+  const w = acctWindows(a);
+  return [a.home, ...w.map((x) => `${x.key} window: ${Math.round(x.used)}% used${x.resetsAt ? ', resets ' + resetWhen(x.resetsAt) : ''}`), w.length && a.usage?.at ? `(read ${hhmm(a.usage.at)})` : '', a.lastError ? 'Last limit: ' + a.lastError : ''].filter(Boolean).join('\n');
+}
+// The bar: the fullest usage window when the plan reports them (amber from 75%, red from 90%), otherwise
+// today's tokens next to the busiest account; striped red while the limit is hit.
+function accountMeter(a, max) {
+  if (isLimited(a)) return '<i class="hit" style="width:100%"></i>';
+  const w = acctWindows(a);
+  if (w.length) { const u = Math.max(...w.map((x) => x.used)); return `<i class="${u >= 90 ? 'bad' : u >= 75 ? 'warn' : ''}" style="width:${u ? Math.max(3, u) : 0}%"></i>`; }
+  const tok = (a.today.input || 0) + (a.today.output || 0);
+  return `<i style="width:${tok ? Math.max(4, tok / Math.max(max, 1) * 100) : 0}%"></i>`;
 }
 function accountCards(list, max) {
-  return list.map((a) => { const st = accountStatus(a); const tok = (a.today.input || 0) + (a.today.output || 0);
-    const act = a.state === 'signin' ? ['login', 'Sign in to this account from the browser'] : a.state === 'limited' ? ['clear', 'Try this account again now'] : a.state === 'off' ? ['toggle', 'Switch this account back on'] : null;
+  return list.map((a) => { const st = accountStatus(a), lim = isLimited(a);
+    const act = a.state === 'signin' ? ['login', 'Sign in to this account from the browser'] : lim ? ['clear', 'Try this account again now'] : a.state === 'off' ? ['toggle', 'Switch this account back on'] : null;
     const pill = act ? `<button type="button" class="pill ${st[0]}" data-acctact="${act[0]}" data-id="${esc(a.id)}" title="${act[1]}">${st[2]}${esc(st[1])}</button>` : `<span class="pill ${st[0]}">${st[2]}${esc(st[1])}</span>`;
-    return `<div class="acard ${st[0] === 'off' ? 'off' : ''}" title="${esc(a.home)}${a.lastError ? '\nLast limit: ' + esc(a.lastError) : ''}"><div class="av sm ${a.provider === 'claude' ? 'p-claude' : 'p-codex'}">${icon(a.provider === 'claude' ? 'spark' : 'knot')}</div><div class="who"><span class="nm">${esc(a.label)}</span><span class="ux">${esc(accountLine(a))}</span><div class="umeter" style="margin-top:5px"><i style="width:${tok ? Math.max(4, tok / Math.max(max, 1) * 100) : 0}%"></i></div></div>${pill}</div>`; }).join('');
+    return `<div class="acard ${st[0] === 'off' ? 'off' : lim ? 'limited' : ''}" title="${esc(accountTitle(a))}"><div class="av sm ${a.provider === 'claude' ? 'p-claude' : 'p-codex'}">${icon(a.provider === 'claude' ? 'spark' : 'knot')}</div><div class="who"><span class="nm">${esc(a.label)}</span><span class="ux" data-acctline="${esc(a.id)}">${esc(accountLine(a))}</span><div class="umeter" style="margin-top:5px">${accountMeter(a, max)}</div></div>${pill}</div>`; }).join('');
+}
+// The note under a heading when every working account of that AI is at its limit.
+function limitNote(list, who) {
+  const on = list.filter((a) => a.enabled && a.state !== 'signin' && a.state !== 'off');
+  if (!on.length || !on.every(isLimited)) return '';
+  const first = Math.min(...on.map((a) => a.coolUntil || Infinity));
+  return `<div class="limitnote">${icon('alert')}<span>Every ${who} account is at its usage limit. ${first < Infinity ? `The first one is back ${esc(resetWhen(first))}.` : ''}</span></div>`;
+}
+// Keeps the "back in 2h 5m" lines current, and redraws once a limit has reset on this clock.
+let acctFlip = false;
+setInterval(() => {
+  const all = [...(S.accounts?.codex || []), ...(S.accounts?.claude || []), ...(S.mysignins?.codex || []), ...(S.mysignins?.claude || [])];
+  const reset = all.some((a) => a.state === 'limited' && a.coolUntil && a.coolUntil <= Date.now());
+  if (reset && !acctFlip) { acctFlip = true; renderPanel(); if ($('#setDlg').open && setTab === 'accounts') renderSettings(); return; }
+  if (!reset) acctFlip = false;
+  document.querySelectorAll('[data-acctline]').forEach((el) => { const a = all.find((x) => x.id === el.dataset.acctline); if (a) el.textContent = accountLine(a); });
+}, 30000);
+// A toast the moment an account hits its limit (seen as a state change from the hub).
+const acctSeen = new Map();
+function noteAccountLimits() {
+  for (const a of [...(S.accounts?.codex || []), ...(S.accounts?.claude || []), ...(S.mysignins?.codex || []), ...(S.mysignins?.claude || [])]) {
+    const was = acctSeen.get(a.id), lim = isLimited(a);
+    acctSeen.set(a.id, lim);
+    if (lim && was === false) toast(`${a.label} hit its usage limit${a.limitWindow ? ` (${a.limitWindow})` : ''}. Back ${a.coolUntil ? resetWhen(a.coolUntil) : 'soon'}.`, 'bad');
+  }
 }
 function accountsSummary() {
   const uses = { codex: 'codex', claude: 'claude-code' };
@@ -1793,8 +1855,8 @@ function accountsSummary() {
     const list = S.accounts?.[p] || [];
     if (!list.length || !S.bots?.some?.((b) => b.provider === uses[p])) continue;
     const max = Math.max(1, ...list.map((a) => (a.today.input || 0) + (a.today.output || 0)));
-    const ready = list.filter((a) => a.state === 'ready').length;
-    h += `<div class="sec" style="margin-top:4px">${PROV_NAME[p]} accounts <span class="n">${ready} of ${list.length} ready · ${S.accounts.strategy === 'fill' ? 'fill in order' : 'balanced'}</span></div>${accountCards(list, max)}`;
+    const ready = list.filter((a) => a.state === 'ready' || (a.state === 'limited' && !isLimited(a))).length, hit = list.filter(isLimited).length;
+    h += `<div class="sec" style="margin-top:4px">${PROV_NAME[p]} accounts <span class="n">${ready} of ${list.length} ready${hit ? ` · <b style="color:var(--bad)">${hit} at limit</b>` : ''} · ${S.accounts.strategy === 'fill' ? 'fill in order' : 'balanced'}</span></div>${limitNote(list, PROV_NAME[p])}${accountCards(list, max)}`;
   }
   return h ? h + `<div style="display:flex;gap:8px;margin:10px 0 16px"><button class="btn sm" data-panelact="accts">${icon('sliders')}Manage accounts</button></div>` : '';
 }
