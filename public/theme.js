@@ -53,7 +53,9 @@
   const DEFAULTS = {
     theme: 'midnight', accent: '', sky: true, anim: true, density: 'cozy', fontSize: 14, radius: 'round', motion: 'full',
     enterSends: true, time24: false, seconds: false, group: true, notify: 'mentions', sound: true, hubName: 'Crosstalk', panel: true,
-    bgMode: 'theme', bgCustom: '', bgCustomKind: '', bgCustomName: '', bgDim: 30, textBack: 0, profSongs: true,
+    // textBack: on by default, so any video or image background you apply comes with readable messages
+    // (it only shows over such a background; Settings → Appearance → Text backing → Off turns it off).
+    bgMode: 'theme', bgCustom: '', bgCustomKind: '', bgCustomName: '', bgDim: 30, textBack: 40, profSongs: true,
   };
   const KEY = 'ctPrefs';
   function load() {
