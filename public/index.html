@@ -3145,17 +3145,20 @@ document.addEventListener('click', (e) => { if (e.target.closest('#getApp2')) ge
 
 // "Check for updates" (next to Settings, bottom left). In Crosstalk Desktop it checks for a newer app,
 // downloads it and offers the restart; in a browser it reloads, which always brings the newest site.
+// Crosstalk Desktop keeps the page it loaded at start (it has no menu, so no Ctrl+R of its own), so when
+// there is no app update to install it reloads the page too: site updates then show without a restart.
+const reloadSite = (ms = 900) => setTimeout(() => location.reload(), ms);
 async function checkUpdates() {
   const d = window.crosstalkDesktop;
-  if (!d) { toast('Loading the newest version…'); setTimeout(() => location.reload(), 300); return; }
-  if (!d.checkUpdates) { toast(`Crosstalk Desktop ${d.version}: use the tray icon → Check for updates (this button works from version 1.5).`); return; }
+  if (!d) { toast('Loading the newest version…'); reloadSite(300); return; }
+  if (!d.checkUpdates) { toast(`Crosstalk Desktop ${d.version}: loading the newest site. For app updates use the tray icon → Check for updates.`); reloadSite(1500); return; }
   const btn = $('#updBtn'), ic = btn.querySelector('svg');
   btn.disabled = true; ic?.classList.add('spin');
   try {
     let st = await d.checkUpdates();
     for (let i = 0; i < 40 && st && ['idle', 'checking'].includes(st.state); i++) { await new Promise((r) => setTimeout(r, 500)); st = await d.updateState(); }
-    if (!st || st.state === 'dev') toast('Updates only work in the installed app');
-    else if (st.state === 'latest') toast(`You have the newest Crosstalk Desktop (${st.current})`, 'ok');
+    if (!st || st.state === 'dev') { toast('App updates only work in the installed app. Loading the newest site…'); reloadSite(); }
+    else if (st.state === 'latest') { toast(`You have the newest Crosstalk Desktop (${st.current}). Loading the newest site…`, 'ok'); reloadSite(); }
     else if (st.state === 'downloading') toast(`Downloading Crosstalk Desktop ${st.version}… ${st.percent}%. You'll be asked to restart when it's ready.`);
     else if (st.state === 'ready') { if (await ask({ title: `Crosstalk Desktop ${st.version} is ready`, text: 'Restart now to update? The app comes back by itself in a few seconds.', ok: 'Restart and update' })) d.installUpdate(); }
     else if (st.state === 'error') toast(`Update check failed: ${st.error || 'unknown error'}`, 'bad');
@@ -3164,6 +3167,10 @@ async function checkUpdates() {
   finally { btn.disabled = false; ic?.classList.remove('spin'); }
 }
 $('#updBtn')?.addEventListener('click', checkUpdates);
+// Ctrl+R / F5 reload the page in Crosstalk Desktop too (a browser does this by itself).
+if (window.crosstalkDesktop) document.addEventListener('keydown', (e) => {
+  if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); location.reload(); }
+});
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-setrole]');
   if (!b) return;
