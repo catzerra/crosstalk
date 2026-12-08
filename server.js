@@ -1044,6 +1044,7 @@ async function handleApi(req, res, url, me) {
     if (p === '/api/state') return send(res, 200, snapshot(me));
     if (p === '/api/events') return events(req, res, me);
     if (p === '/api/update') return send(res, 200, updateBrief());
+    if (p === '/api/gifs/favs') return send(res, 200, store.gifFavs(ME));
     if (p === '/api/klipy') return send(res, 200, { key: klipyKey(), customer: klipyCustomer(ME), locale: String(process.env.KLIPY_LOCALE ?? '').trim(), filter: String(process.env.KLIPY_CONTENT_FILTER ?? '').trim() || 'medium' });
     if (p === '/api/share/defaults') return send(res, 200, await shareDefaults());
     // People: your circle's directory (lib/sync.js) plus the agents and bots on this hub.
@@ -1160,6 +1161,9 @@ async function handleApi(req, res, url, me) {
       if (!room.startsWith('dm:') && !store.state.rooms[room]) store.ensureRoom(room, undefined, ME); // writing in a new room makes it yours
       return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments, gif }));
     }
+    // Star / unstar a KLIPY GIF for yourself: { gif, on }. Answers with your whole favourites list.
+    case '/api/gifs/fav':
+      return send(res, 200, try400(() => store.setGifFav(ME, body.gif, body.on !== false)));
     case '/api/notes':
       try {
         return send(res, 200, store.saveNote({ id: body.id, title: body.title, text: body.text, tags: body.tags, author: ME, room: body.room }));

@@ -508,14 +508,22 @@
   #gifBtn { width: auto; padding: 0 8px; font: 700 11.5px/1 var(--mono); letter-spacing: .04em; }
   #gifPop { left: auto; right: 12px; width: min(460px, calc(100vw - 24px)); max-width: none; max-height: min(520px, 62vh); display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: hidden; }
   #gifPop[hidden] { display: none; }
-  #gifPop .gtabs { display: flex; gap: 4px; }
-  #gifPop .gtabs button { height: 28px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+  #gifPop .gtabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  #gifPop .gtabs button { white-space: nowrap; height: 28px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
   #gifPop .gtabs button.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent-line); }
   #gifPop input { width: 100%; height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel2) 80%, transparent); color: var(--text); font: inherit; outline: none; }
   #gifPop input:focus { border-color: var(--accent-line); }
   #gifGrid { flex: 1; min-height: 120px; overflow-y: auto; columns: 3 120px; column-gap: 6px; }
-  #gifGrid button { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 1px solid transparent; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--panel2) 70%, transparent); cursor: pointer; break-inside: avoid; line-height: 0; }
-  #gifGrid button:hover, #gifGrid button:focus-visible { border-color: var(--accent-line); outline: none; }
+  #gifGrid .gt { position: relative; display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 1px solid transparent; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--panel2) 70%, transparent); cursor: pointer; break-inside: avoid; line-height: 0; }
+  #gifGrid .gt:hover, #gifGrid .gt:focus-visible { border-color: var(--accent-line); outline: none; }
+  /* star buttons: on picker tiles (top right) and on GIF messages (left of download) */
+  .gfav { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; padding: 0; border: 1px solid #fff3; background: #000a; color: #fff; cursor: pointer; transition: opacity .15s, color .15s; }
+  .gfav svg { width: 15px; height: 15px; }
+  .gfav.on { color: #fbbf24; } .gfav.on svg { fill: currentColor; }
+  .gfav:hover { background: #000d; }
+  #gifGrid .gfav { position: absolute; top: 5px; right: 5px; opacity: 0; }
+  #gifGrid .gt:hover .gfav, #gifGrid .gt:focus-within .gfav, #gifGrid .gfav.on { opacity: 1; }
+  #gifTabs [data-gk="favs"] svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
   #gifGrid img, #gifGrid video { width: 100%; height: auto; display: block; }
   #gifGrid .gmsg { column-span: all; padding: 18px 6px; text-align: center; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
   #gifPop .gfoot { display: flex; justify-content: space-between; align-items: center; color: var(--dim); font-size: 11px; }
@@ -525,6 +533,13 @@
   .gifm.sticker img { background: none; max-height: 180px; }
   .gifm .gk { position: absolute; left: 8px; bottom: 8px; padding: 3px 6px; border-radius: 6px; background: #000a; color: #fff; font: 700 10px/1 var(--mono); letter-spacing: .06em; opacity: 0; transition: opacity .15s; pointer-events: none; }
   .gifm:hover .gk { opacity: .9; }
+  .gifm .gbtns { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+  .gifm .gbtns .gfav, .gifm .gbtns .gdl { width: 32px; height: 32px; border-radius: 9px; }
+  .gifm .gdl { display: grid; place-items: center; padding: 0; background: #000a; color: #fff; border: 1px solid #fff3; cursor: pointer; }
+  .gifm .gdl svg { width: 16px; height: 16px; } .gifm .gdl:hover { background: #000d; }
+  .gifm:hover .gbtns, .gifm:focus-within .gbtns, .gifm .gbtns:has(.gfav.on) { opacity: 1; }
+  .gifm .gbtns:has(.gfav.on) .gdl { opacity: 0; } .gifm:hover .gbtns .gdl, .gifm:focus-within .gbtns .gdl { opacity: 1; }
+  @media (hover: none) { .gifm .gbtns, .gifm .gbtns .gdl, #gifGrid .gfav { opacity: 1; } }
   #drop { position: absolute; inset: 10px; border-radius: 18px; border: 2px dashed var(--accent); background: rgba(var(--accent-rgb), .1); display: none; place-items: center; font-size: 18px; pointer-events: none; z-index: 8; }
   main.dragging #drop { display: grid; animation: fadein .15s; }
 
@@ -816,7 +831,7 @@
       <div id="pending"></div>
       <div id="suggest" class="popup" hidden></div>
       <div id="gifPop" class="popup" hidden role="dialog" aria-label="GIFs from KLIPY">
-        <div class="gtabs" id="gifTabs"><button type="button" data-gk="gifs" class="on">GIFs</button><button type="button" data-gk="stickers">Stickers</button><button type="button" data-gk="clips">Clips</button><button type="button" data-gk="memes">Memes</button></div>
+        <div class="gtabs" id="gifTabs"><button type="button" data-gk="favs" title="Your favourites" data-i="star">Favorites</button><button type="button" data-gk="gifs" class="on">GIFs</button><button type="button" data-gk="stickers">Stickers</button><button type="button" data-gk="clips">Clips</button><button type="button" data-gk="memes">Memes</button></div>
         <input id="gifQ" type="search" placeholder="Search KLIPY" autocomplete="off" spellcheck="false">
         <div id="gifGrid"></div>
         <div class="gfoot"><span id="gifNote">Trending</span><span>Powered by <b>KLIPY</b></span></div>
@@ -984,6 +999,7 @@ const IC = {
   chev: '<path d="m6 9 6 6 6-6"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
   plug: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
   share: '<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="m8.3 10.7 7.4-4.4M8.3 13.3l7.4 4.4"/>',
+  star: '<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>',
   star4: '<path d="M12 2c.8 5.5 4.5 9.2 10 10-5.5.8-9.2 4.5-10 10-.8-5.5-4.5-9.2-10-10 5.5-.8 9.2-4.5 10-10z" fill="currentColor" stroke="none"/>',
 };
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${IC[n] || ''}</svg>`;
@@ -1354,7 +1370,8 @@ function gifHtml(g) {
   const media = g.kind === 'clip' && g.mp4 ? `<video src="${esc(g.mp4)}"${g.still ? ` poster="${esc(g.still)}"` : ''}${size} controls muted loop playsinline preload="metadata" title="${esc(g.title)}"></video>`
     : g.url ? `<img src="${esc(g.url)}"${size} alt="${esc(g.title || label)}" title="${esc(g.title)}" loading="lazy" referrerpolicy="no-referrer">`
     : `<video src="${esc(g.mp4)}"${size} autoplay muted loop playsinline title="${esc(g.title)}"></video>`;
-  return `<div class="gifm ${esc(g.kind)}">${media}<span class="gk">${label} · KLIPY</span></div>`;
+  const fav = gifFaved(g);
+  return `<div class="gifm ${esc(g.kind)}">${media}<span class="gk">${label} · KLIPY</span><span class="gbtns"><button type="button" class="gfav${fav ? ' on' : ''}" data-gfk="${esc(gifKey(g))}" data-gfavmsg title="${fav ? 'Remove from favorites' : 'Add to favorites'}">${icon('star')}</button><button type="button" class="gdl" data-gdl title="Download">${icon('download')}</button></span></div>`;
 }
 function msgHtml(m, prev) {
   let sep = '';
@@ -1502,6 +1519,7 @@ function connect() {
     gotState = true;
     S = data;
     $('#gifBtn').hidden = !S.klipy;
+    if (S.klipy && !GIF.favs) gifLoadFavs().then((l) => { if (l.length) document.querySelectorAll('#log .gfav[data-gfk]').forEach((b) => b.classList.toggle('on', l.some((x) => gifKey(x) === b.dataset.gfk))); });
     if (!S.klipy) $('#gifPop').hidden = true;
     // Someone changed their picture, banner or name: redraw the messages already on screen too.
     const sig = JSON.stringify(S.profiles || {});
@@ -2076,8 +2094,10 @@ const KLIPY_API = 'https://api.klipy.com/api/v1';
 // KLIPY answers { result, data: { data: [...], has_next } }; items carry file.<hd|md|sm|xs>.<gif|webp|mp4|jpg>.
 // The Tenor-style shape (media_formats.<fmt>.{url,dims}) is read too, to be safe.
 function klipyMedia(it) {
-  const pick = (o) => (typeof o === 'string' ? { url: o } : o && typeof o.url === 'string' ? { url: o.url, w: o.width || o.dims?.[0] || 0, h: o.height || o.dims?.[1] || 0 } : null);
   const file = it.file || it.files || {};
+  const meta = it.file_meta || {};
+  const metaOf = (u) => Object.entries(file).find(([, v]) => v === u)?.[0];
+  const pick = (o) => (typeof o === 'string' ? { url: o, w: meta[metaOf(o)]?.width || 0, h: meta[metaOf(o)]?.height || 0 } : o && typeof o.url === 'string' ? { url: o.url, w: o.width || o.dims?.[0] || 0, h: o.height || o.dims?.[1] || 0 } : null);
   const tier = (t, fmts) => { for (const k of fmts) { const v = pick(file[t]?.[k]); if (v) return v; } return null; };
   const any = (fmts, tiers = ['md', 'sm', 'hd', 'xs']) => { for (const t of tiers) { const v = tier(t, fmts); if (v) return v; } for (const k of fmts) { const v = pick(file[k]) || pick(it.media_formats?.[k]) || pick(it.media_formats?.['tiny' + k]); if (v) return v; } return null; };
   const thumb = any(['webp', 'gif', 'jpg'], ['sm', 'xs', 'md', 'hd']) || any(['tinygif', 'nanogif', 'gifpreview']);
@@ -2091,9 +2111,38 @@ async function klipyCfg() {
   if (!GIF.cfg.key) { GIF.cfg = null; throw new Error('GIFs are off: an admin adds a KLIPY key in Admin → Overview'); }
   return GIF.cfg;
 }
+// Favourites: kept on the hub per person (GET /api/gifs/favs, POST /api/gifs/fav), so they follow you to other devices.
+const gifKey = (g) => `${g.kind}:${g.id || g.url || g.mp4}`;
+GIF.favs = null;
+const gifFaved = (g) => Boolean(GIF.favs?.some((x) => gifKey(x) === gifKey(g)));
+const gifPlain = (x) => ({ kind: x.kind, id: x.id, title: x.title, url: x.url, mp4: x.mp4, still: x.still, w: x.w, h: x.h });
+async function gifLoadFavs() { if (!GIF.favs && S.klipy) GIF.favs = await api('/api/gifs/favs').catch(() => null); return GIF.favs || []; }
+async function gifToggleFav(g) {
+  const on = !gifFaved(g);
+  try {
+    GIF.favs = await api('/api/gifs/fav', { gif: gifPlain(g), on });
+    // Every star for this GIF on screen (picker tiles and messages) follows.
+    document.querySelectorAll(`.gfav[data-gfk="${CSS.escape(gifKey(g))}"]`).forEach((b) => { b.classList.toggle('on', on); b.title = on ? 'Remove from favorites' : 'Add to favorites'; });
+    if (GIF.kind === 'favs' && !$('#gifPop').hidden && !on) gifLoad(true);
+    toast(on ? 'Added to your favorites' : 'Removed from your favorites', 'ok');
+  } catch (err) { showError(err); }
+}
+const gifTile = (x, i) => `<div class="gt" role="button" tabindex="0" data-gi="${i}" title="${esc(x.title)}">${x.thumb ? `<img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy" referrerpolicy="no-referrer"${x.w && x.h ? ` width="${x.w}" height="${x.h}"` : ''}>` : `<video src="${esc(x.mp4)}" muted loop autoplay playsinline preload="metadata"${x.w && x.h ? ` width="${x.w}" height="${x.h}"` : ''}></video>`}<button type="button" class="gfav${gifFaved(x) ? ' on' : ''}" data-gfk="${esc(gifKey(x))}" title="${gifFaved(x) ? 'Remove from favorites' : 'Add to favorites'}">${icon('star')}</button></div>`;
+async function gifShowFavs() {
+  const seq = ++GIF.seq;
+  const all = await gifLoadFavs();
+  if (seq !== GIF.seq) return;
+  const q = GIF.q.toLowerCase();
+  GIF.items = all.filter((x) => !q || (x.title || '').toLowerCase().includes(q)).map((x) => ({ ...x, thumb: x.kind === 'clip' && x.mp4 ? '' : x.url || '' }));
+  GIF.more = false; GIF.busy = false;
+  $('#gifGrid').innerHTML = GIF.items.length ? GIF.items.map(gifTile).join('') : `<div class="gmsg">${q ? `No favorites match “${esc(GIF.q)}”` : 'No favorites yet. Tap the star on a GIF here or in the chat to keep it.'}</div>`;
+  $('#gifNote').textContent = `${all.length} favorite${all.length === 1 ? '' : 's'}`;
+}
 async function gifLoad(reset) {
   if (reset) { GIF.page = 1; GIF.more = true; GIF.items = []; $('#gifGrid').innerHTML = ''; $('#gifGrid').scrollTop = 0; }
+  if (GIF.kind === 'favs') return reset ? gifShowFavs() : undefined;
   if (GIF.busy || !GIF.more) return;
+  await gifLoadFavs();
   GIF.busy = true;
   const seq = ++GIF.seq;
   $('#gifNote').textContent = GIF.q ? 'Searching…' : 'Loading…';
@@ -2110,12 +2159,13 @@ async function gifLoad(reset) {
     const d = j.data ?? j;
     const list = (Array.isArray(d) ? d : d.data || d.items || d.results || []).filter((it) => it && it.type !== 'ad');
     const kind = { gifs: 'gif', stickers: 'sticker', clips: 'clip', memes: 'meme' }[GIF.kind];
-    const fresh = list.map((it) => ({ ...klipyMedia(it), kind, id: String(it.id ?? it.slug ?? ''), title: it.title || it.content_description || '' })).filter((x) => x.thumb || x.mp4);
+    const fresh = list.map((it) => ({ ...klipyMedia(it), kind, id: String(it.id ?? it.slug ?? ''), title: it.title || it.content_description || '' }))
+      .map((x) => (x.kind === 'clip' && x.mp4 ? { ...x, thumb: '' } : x)).filter((x) => x.thumb || x.mp4);
     GIF.more = Boolean(d.has_next ?? (list.length >= 24));
     GIF.page++;
     const at = GIF.items.length;
     GIF.items.push(...fresh);
-    $('#gifGrid').insertAdjacentHTML('beforeend', fresh.map((x, i) => `<button type="button" data-gi="${at + i}" title="${esc(x.title)}">${x.thumb ? `<img src="${esc(x.thumb)}" alt="${esc(x.title)}" loading="lazy" referrerpolicy="no-referrer"${x.w && x.h ? ` width="${x.w}" height="${x.h}"` : ''}>` : `<video src="${esc(x.mp4)}" muted loop autoplay playsinline></video>`}</button>`).join(''));
+    $('#gifGrid').insertAdjacentHTML('beforeend', fresh.map((x, i) => gifTile(x, at + i)).join(''));
     if (!GIF.items.length) $('#gifGrid').innerHTML = `<div class="gmsg">${GIF.q ? `Nothing on KLIPY for “${esc(GIF.q)}”` : 'Nothing trending right now'}</div>`;
     $('#gifNote').textContent = GIF.q ? `Results for “${GIF.q}”` : 'Trending';
   } catch (err) {
@@ -2143,15 +2193,44 @@ $('#gifTabs').addEventListener('click', (e) => {
   GIF.seq++; GIF.busy = false; gifLoad(true); $('#gifQ').focus();
 });
 $('#gifGrid').addEventListener('scroll', () => { const g = $('#gifGrid'); if (g.scrollHeight - g.scrollTop - g.clientHeight < 200) gifLoad(); });
-$('#gifGrid').addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-gi]'); if (!b) return;
-  const x = GIF.items[Number(b.dataset.gi)]; if (!x) return;
+async function gifSend(x) {
   gifOpen(false); input.focus();
   const p = dmParties(current);
   const to = p && p.includes(S.human) ? p.find((n) => n !== S.human) : undefined;
-  try { await api('/api/messages', { room: current, to, text: '', gif: { kind: x.kind, id: x.id, title: x.title, url: x.url, mp4: x.mp4, still: x.still, w: x.w, h: x.h } }); }
+  try { await api('/api/messages', { room: current, to, text: '', gif: gifPlain(x) }); }
   catch (err) { showError(err); }
+}
+$('#gifGrid').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-gi]'); if (!t) return;
+  const x = GIF.items[Number(t.dataset.gi)]; if (!x) return;
+  if (e.target.closest('.gfav')) return gifToggleFav(x);
+  gifSend(x);
 });
+$('#gifGrid').addEventListener('keydown', (e) => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches('.gt')) return;
+  e.preventDefault(); const x = GIF.items[Number(e.target.dataset.gi)]; if (x) gifSend(x);
+});
+// On a GIF message: the star (favourite) and download buttons.
+const gifOfMsg = (el) => { const id = Number(el.closest('.msg')?.dataset.id); return (cache.get(current) || []).find((m) => m.id === id)?.gif; };
+async function gifDownload(g) {
+  const src = g.kind === 'clip' && g.mp4 ? g.mp4 : g.url || g.mp4;
+  const base = (g.title || 'klipy-' + g.kind).replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 80) || 'klipy';
+  try {
+    const r = await fetch(src, { referrerPolicy: 'no-referrer' });
+    if (!r.ok) throw new Error();
+    const blob = await r.blob();
+    const ext = { 'image/gif': 'gif', 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg', 'video/mp4': 'mp4', 'video/webm': 'webm' }[blob.type]
+      || /\.(gif|webp|png|jpe?g|mp4|webm)(?:$|\?)/i.exec(src)?.[1]?.toLowerCase() || (src === g.mp4 ? 'mp4' : 'gif');
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: base + '.' + ext });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch { window.open(src, '_blank', 'noopener'); }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#log [data-gfavmsg], #log [data-gdl]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const g = gifOfMsg(b); if (!g) return;
+  if (b.matches('[data-gdl]')) gifDownload(g); else gifToggleFav(g);
+}, true);
 document.addEventListener('pointerdown', (e) => { if (!$('#gifPop').hidden && !e.target.closest('#gifPop,#gifBtn')) gifOpen(false); });
 $('#composer').addEventListener('submit', async (e) => {
   e.preventDefault();
