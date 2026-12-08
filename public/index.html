@@ -401,7 +401,8 @@
   .sys { display: flex; gap: 10px; align-items: flex-start; color: var(--dim); font-size: 12.8px; padding: 4px 12px 4px 68px; overflow-wrap: anywhere; }
   .sys .dotsys { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); opacity: .6; margin-top: 7px; flex: none; }
   .mention { color: color-mix(in srgb, hsl(var(--h) 80% 72%) 70%, var(--text)); background: hsl(var(--h) 70% 55% / .16); border-radius: 5px; padding: 0 3px; font-weight: 600; }
-  .mention.me { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
+  .mention.me { display: inline; border-top: 0; color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
+  .mention[data-prof]:hover { text-decoration: underline; filter: brightness(1.15); }
   .codebox { position: relative; margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--bg) 85%, black); overflow: hidden; }
   .codebox .cb-head { display: flex; justify-content: space-between; align-items: center; padding: 3px 6px 3px 12px; font: 11px var(--mono); color: var(--dim); border-bottom: 1px solid var(--line); }
   .codebox .cb-head .icon-btn { width: 26px; height: 26px; } .codebox .cb-head svg { width: 14px; height: 14px; }
@@ -1141,6 +1142,12 @@ const ownedLabel = (n) => {
 const displayName = (n) => profileOf(n)?.display || ownedLabel(n) || (n === S.human || agentOf(n)?.kind === 'human' || (agentOf(n)?.chat && agentOf(n).kind === 'mcp') ? n : n.charAt(0).toUpperCase() + n.slice(1));
 
 // ---------- markdown-ish rendering ----------
+// An @mention that names a known person or agent opens their profile (via the [data-prof] click handler).
+function mentionTarget(n) {
+  const k = n.toLowerCase();
+  if (k === 'everyone' || k === 'all') return '';
+  return [S.human, ...(S.agents || []).map((a) => a.name), ...Object.keys(S.roles || {}), ...Object.keys(S.profiles || {})].find((x) => x && x.toLowerCase() === k) || '';
+}
 function inline(s) {
   let h = esc(s);
   h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>');
@@ -1149,7 +1156,11 @@ function inline(s) {
   h = h.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?]|$)/g, '$1<i>$2</i>');
   h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   h = h.replace(/(^|[^"'>=])(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
-  h = h.replace(/(^|[\s(>])@([a-z0-9][\w.-]*)/gi, (_, pre, n) => `${pre}<span class="mention ${n.toLowerCase() === S.human || n.toLowerCase() === 'everyone' ? 'me' : ''}" style="--h:${hue(n.toLowerCase())}">@${n}</span>`);
+  h = h.replace(/(^|[\s(>])@([a-z0-9][\w.-]*)/gi, (_, pre, raw) => {
+    const n = raw.replace(/[.-]+$/, '') || raw, rest = raw.slice(n.length); // "@bob." -> mention "@bob" + "."
+    const who = mentionTarget(n);
+    return `${pre}<span class="mention ${n.toLowerCase() === S.human || n.toLowerCase() === 'everyone' ? 'me' : ''}" style="--h:${hue(n.toLowerCase())}"${who ? ` data-prof="${esc(who)}" title="View profile"` : ''}>@${n}</span>${rest}`;
+  });
   h = h.replace(/\b(T\d+)\b/g, '<span class="mention" style="--h:200" data-task="$1">$1</span>');
   return h;
 }
