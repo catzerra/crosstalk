@@ -252,7 +252,8 @@
   .av.sm { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
   .av svg { width: 62%; height: 62%; }
   .av.img { background: var(--panel2); }
-  .av.img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .av.img img, .av.img video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  #meAv video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
   [data-prof] { cursor: pointer; }
   /* profile card: banner + picture + name (GIFs play) */
   .pcard { border-radius: calc(var(--r) + 4px); overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
@@ -1131,12 +1132,16 @@ function providerOf(name) {
 function avatar(name, sm, prof) {
   if (name === 'crosstalk') return `<div class="av p-sys ${sm ? 'sm' : ''}">${icon('info')}</div>`;
   const pr = prof === undefined ? profileOf(name) : prof;
-  if (pr?.avatar) return `<div class="av img ${sm ? 'sm' : ''}" style="--h:${hue(name)}"><img src="${fileUrl(pr.avatar)}" alt="" loading="lazy" draggable="false"></div>`;
+  if (pr?.avatar) return `<div class="av img ${sm ? 'sm' : ''}" style="--h:${hue(name)}">${avMedia(pr.avatar)}</div>`;
   const p = providerOf(name);
   const glyph = p === 'claude' ? icon('spark') : p === 'codex' ? icon('knot') : p === 'gemini' ? icon('star4') : esc((pr?.display || name)[0]?.toUpperCase() || '?');
   return `<div class="av ${p ? 'p-' + p : ''} ${sm ? 'sm' : ''}" style="--h:${hue(name)}">${glyph}</div>`;
 }
 const profileOf = (n) => S.profiles?.[n] || null;
+// A profile picture: an image, or a short looping muted video (MP4/WebM/MOV).
+function avMedia(id) {
+  return /\.(mp4|m4v|webm|mov)$/i.test(id || '') ? `<video src="${fileUrl(id)}" autoplay muted loop playsinline disablepictureinpicture preload="auto"></video>` : `<img src="${fileUrl(id)}" alt="" loading="lazy" draggable="false">`;
+}
 // Name style (Settings → Profile): a font key → a web-safe font stack (nothing loaded from elsewhere), and a #rrggbb colour.
 const NAME_FONTS = {
   serif: ['Serif', "Georgia, 'Times New Roman', Times, serif"],
@@ -1322,7 +1327,7 @@ function renderSide() {
   if (window.crosstalkDesktop?.version) { $('#dver').textContent = 'Desktop ' + window.crosstalkDesktop.version; $('#dver').hidden = false; }
   const mine = profileOf(S.human);
   $('#meName').innerHTML = esc(mine?.display || S.human) + ownerTag(S.human);
-  setHtml('#meAv', mine?.avatar ? `<img src="${fileUrl(mine.avatar)}" alt="">` : esc((mine?.display || S.human || 'y')[0].toUpperCase())); $('#meAv').style.setProperty('--h', hue(S.human));
+  setHtml('#meAv', mine?.avatar ? avMedia(mine.avatar) : esc((mine?.display || S.human || 'y')[0].toUpperCase())); $('#meAv').style.setProperty('--h', hue(S.human));
   $('#meAv').classList.toggle('img', Boolean(mine?.avatar)); $('#meAv').dataset.prof = S.human || ''; $('#meAv').title = 'Your profile';
   const rooms = S.rooms.filter((r) => !r.dm).sort((a, b) => (a.name === 'general' ? -1 : b.name === 'general' ? 1 : a.name.localeCompare(b.name)));
   const dms = S.rooms.filter((r) => r.dm).sort((a, b) => b.lastTs - a.lastTs);
@@ -3552,10 +3557,11 @@ async function uploadProfile(name, slot, file, extra = {}, done = '') {
   if (!file) return;
   const kind = `${file.type} ${file.name}`;
   const pic = PROF_TYPES.test(file.type), vid = VID_TYPES.test(file.type) || VID_TYPES.test(file.name), aud = AUD_TYPES.test(file.type) || AUD_TYPES.test(file.name);
-  if (slot === 'song' ? !(vid || aud) : (slot === 'banner' || slot === 'backdrop') ? !(pic || vid) : !pic) {
-    return toast(slot === 'song' ? 'Use a song (MP3, M4A, OGG, WAV, FLAC) or a video (MP4, WebM, MOV)' : (slot === 'banner' || slot === 'backdrop') ? 'Use a PNG, JPG, WebP, GIF, or an MP4, WebM or MOV video' : 'Use a PNG, JPG, WebP or GIF', 'bad');
+  if (slot === 'song' ? !(vid || aud) : (slot === 'banner' || slot === 'backdrop' || slot === 'avatar') ? !(pic || vid) : !pic) {
+    return toast(slot === 'song' ? 'Use a song (MP3, M4A, OGG, WAV, FLAC) or a video (MP4, WebM, MOV)' : (slot === 'banner' || slot === 'backdrop' || slot === 'avatar') ? 'Use a PNG, JPG, WebP, GIF, or an MP4, WebM or MOV video' : 'Use a PNG, JPG, WebP or GIF', 'bad');
   }
   if (pic && slot !== 'song' && file.size > 10 * 1024 * 1024) return toast('That picture is over 10 MB', 'bad');
+  if (slot === 'avatar' && vid && file.size > 20 * 1024 * 1024) return toast('A profile-picture video can be up to 20 MB', 'bad');
   if (file.size > 60 * 1024 * 1024) return toast('That file is over 60 MB', 'bad');
   let tags = null;
   if (slot === 'song') {
@@ -3578,7 +3584,7 @@ async function uploadProfile(name, slot, file, extra = {}, done = '') {
 function pickProfile(name, slot) {
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = slot === 'song' ? 'audio/*,video/mp4,video/webm,video/quicktime,.mov,.m4v,.mp3,.m4a,.flac,.opus' : (slot === 'banner' || slot === 'backdrop') ? 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mov,.m4v' : 'image/png,image/jpeg,image/webp,image/gif';
+  inp.accept = slot === 'song' ? 'audio/*,video/mp4,video/webm,video/quicktime,.mov,.m4v,.mp3,.m4a,.flac,.opus' : (slot === 'banner' || slot === 'backdrop' || slot === 'avatar') ? 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mov,.m4v' : 'image/png,image/jpeg,image/webp,image/gif';
   inp.onchange = () => uploadProfile(name, slot, inp.files[0]);
   inp.click();
 }
@@ -3741,7 +3747,7 @@ function profileTab() {
     <div class="pf-who">${who}</div>
     ${profCard(name, pr, { editable: true, preview: true })}
     <div class="pf-edit">
-      <div class="setrow"><div class="l"><b>Picture</b><span>${pr.avatar ? 'Square works best' : 'None: a letter or the AI\'s logo'}</span></div><div class="row" style="gap:8px">${pr.avatar ? `<button type="button" class="btn sm" data-pfclear="avatar">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="avatar">${icon('image')}Choose…</button></div></div>
+      <div class="setrow"><div class="l"><b>Picture</b><span>${pr.avatar ? (isVid(pr.avatar) ? 'A video: it loops, muted' : 'Square works best') : 'None: a letter or the AI\'s logo. A picture, GIF or short video'}</span></div><div class="row" style="gap:8px">${pr.avatar ? `<button type="button" class="btn sm" data-pfclear="avatar">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="avatar">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Banner</b><span>${pr.banner ? (isVid(pr.banner) ? 'A video: it loops, muted' : 'Wide images work best (about 3:1)') : 'None: a colour gradient. A picture, GIF or video'}</span></div><div class="row" style="gap:8px">${pr.banner ? `<button type="button" class="btn sm" data-pfclear="banner">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="banner">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Background</b><span>${pr.backdrop ? (isVid(pr.backdrop) ? 'A video behind your whole profile, looping' : 'Fills the whole profile behind your name') : 'None: just the banner. A picture, GIF or video'}</span></div><div class="row" style="gap:8px">${pr.backdrop ? `<button type="button" class="btn sm" data-pfclear="backdrop">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="backdrop">${icon('image')}Choose…</button></div></div>
       ${pr.backdrop ? `<div class="setrow"><div class="l"><b>Background opacity</b><span>How clearly your background shows: lower adds a dark glass over it, 100% shows it with no shade</span></div><div class="row" style="gap:10px"><input type="range" min="5" max="100" step="5" data-pffield="backdropOpacity" value="${bkOpacity(pr)}" style="width:170px" aria-label="Background opacity"><span data-bkoval style="min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums">${bkOpacity(pr)}%</span></div></div>` : ''}

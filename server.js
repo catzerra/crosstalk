@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, NAME_FONTS, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, AVATAR_VIDEO_BYTES, NAME_FONTS, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { Organizer } from './lib/organizer.js';
@@ -2072,8 +2072,8 @@ function looksLikeMedia(buf, ext) {
 async function saveProfileImage(req, res, url, me) {
   const name = profileTarget(url.searchParams.get('name'), me);
   const slot = PROFILE_IMAGES.includes(url.searchParams.get('slot')) ? url.searchParams.get('slot') : 'avatar';
-  const picOnly = slot === 'avatar' || slot === 'songCover';
-  const buf = await readRaw(req, picOnly ? MAX_IMAGE_BYTES : PROFILE_MEDIA_BYTES);
+  const picOnly = slot === 'songCover';
+  const buf = await readRaw(req, picOnly ? MAX_IMAGE_BYTES : slot === 'avatar' ? AVATAR_VIDEO_BYTES : PROFILE_MEDIA_BYTES);
   if (buf.length < 12) throw httpError(400, 'That file is empty');
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   let id, mime;
@@ -2087,6 +2087,7 @@ async function saveProfileImage(req, res, url, me) {
     if (!ok) {
       throw httpError(400, picOnly ? 'Use a PNG, JPG, WebP or GIF' : slot === 'song' ? 'Use an MP3, M4A, OGG, WAV or FLAC, or an MP4, WebM or MOV video' : 'Use a PNG, JPG, WebP or GIF, or an MP4, WebM or MOV video');
     }
+    if (slot === 'avatar' && buf.length > AVATAR_VIDEO_BYTES) throw httpError(413, 'A profile-picture video can be up to 20 MB');
     ({ id, mime } = try400(() => store.saveProfileMedia(slot, buf, ext)));
   }
   const patch = { [slot]: id };

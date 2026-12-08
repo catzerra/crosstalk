@@ -140,7 +140,16 @@ try {
   assert.equal(gif.headers.get('content-type'), 'image/gif');
   assert.equal((await upload(A, 'alice', 'avatar', 'image/png', Buffer.from('not a picture at all, just text'))).status, 400);
   assert.equal((await upload(A, 'nobody-here', 'avatar', 'image/gif', GIF)).status, 404);
-  ok('profile: GIF picture, banner, display name and about saved; non-images and unknown names refused');
+  // a profile picture can also be a short video; a fake one is refused
+  const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(64, 1)]);
+  res = await upload(B, 'bob', 'avatar', 'video/mp4', MP4);
+  assert.equal(res.status, 200);
+  const vidId = (await res.json()).avatar;
+  assert.match(vidId, /\.mp4$/);
+  assert.equal((await B.api('/api/state')).profiles.bob.avatar, vidId);
+  assert.equal((await upload(B, 'bob', 'avatar', 'video/mp4', Buffer.alloc(64, 1))).status, 400);
+  await B.api('/api/profile', { name: 'bob', avatar: '' });
+  ok('profile: GIF picture, banner, display name and about saved; MP4 picture too; non-media and unknown names refused');
 
   const bp = await until(async () => (await B.api('/api/state')).shares[0]?.peers.find((p) => p.profile?.avatar === gifId && p.profile.banner)?.profile);
   assert.equal(bp.display, 'Alice A.');
