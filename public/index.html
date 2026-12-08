@@ -3442,13 +3442,24 @@ function wireSong(autoplay) {
   mute.onclick = () => { el.muted = !el.muted; };
   el.addEventListener('error', () => { $('#pfTime').textContent = 'can\'t play this file'; });
   sync();
+  stopProfSong(); // a song from a profile shown before this one
+  pfSong = el;
   // Starts as soon as the profile opens. If the window blocks sound until a click, the first click in the profile starts it.
+  // Only while this song is still the one on screen: a profile closed before its song loaded must stay silent.
   if (autoplay && P().profSongs !== false) {
     el.play().catch(() => {
-      const go = (e) => { if (!e.target.closest('#pfPlay')) el.play().catch(() => {}); };
-      $('#profDlg').addEventListener('pointerdown', go, { once: true });
+      if (pfSong !== el || !el.isConnected) return;
+      pfGo = (e) => { pfGo = null; if (pfSong === el && el.isConnected && !e.target.closest('#pfPlay')) el.play().catch(() => {}); };
+      $('#profDlg').addEventListener('pointerdown', pfGo, { once: true });
     });
   }
+}
+// The profile song playing now, and its "start on the first click" hook (if the window blocked autoplay).
+let pfSong = null, pfGo = null;
+function stopProfSong() {
+  if (pfGo) { $('#profDlg').removeEventListener('pointerdown', pfGo); pfGo = null; }
+  if (pfSong) { pfSong.pause(); if (!pfSong.isConnected) { pfSong.removeAttribute('src'); pfSong.load(); } }
+  pfSong = null;
 }
 async function fillProfileTab(name, tab) {
   const panel = $('#pfPanel'); if (!panel || !pfState) return;
@@ -3478,7 +3489,12 @@ function openProfile(name, { via = '', human = false } = {}) {
     if (!via) api(`/api/profile/info?name=${encodeURIComponent(name)}`).then((d) => { if ($('#pfSince') && pfState?.name === name) $('#pfSince').textContent = d.since ? new Date(d.since).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : 'Not yet'; }).catch(() => {});
   }
 }
-$('#profDlg').addEventListener('close', () => { $$('#profDlg video, #profDlg audio').forEach((m) => m.pause()); const b = $('#profBody'); b.innerHTML = ''; b._html = ''; pfState = null; });
+$('#profDlg').addEventListener('close', () => {
+  stopProfSong();
+  // Unload every video and song so nothing keeps playing (or starts late) once the profile is gone.
+  $$('#profDlg video, #profDlg audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
+  const b = $('#profBody'); b.innerHTML = ''; b._html = ''; pfState = null;
+});
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea, [contenteditable], #setDlg, #profDlg') || String(getSelection()).trim()) return;
   const el = e.target.closest('[data-prof], [data-dmwith], .agent, .ppl-row');
