@@ -1412,7 +1412,7 @@ async function handleApi(req, res, url, me) {
     case '/api/profile': {
       const name = profileTarget(body.name, me);
       const patch = {};
-      for (const k of ['display', 'about', 'color', 'songTitle', 'songArtist', 'songAlbum', 'connections']) if (body[k] !== undefined) patch[k] = body[k];
+      for (const k of ['display', 'about', 'color', 'songTitle', 'songArtist', 'songAlbum', 'connections', 'backdropOpacity']) if (body[k] !== undefined) patch[k] = body[k];
       for (const k of PROFILE_IMAGES) if (body[k] === '' || body[k] === null) patch[k] = '';
       return send(res, 200, store.setProfile(name, patch));
     }

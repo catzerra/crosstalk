@@ -352,6 +352,8 @@
   .pcard.has-bk { position: relative; isolation: isolate; }
   .pcard > .bk { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
   .pcard > .bk img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  /* the person's chosen background opacity (Settings → Profile → Background opacity) */
+  .pfull > .bk img, .pfull > .bk video, .pcard > .bk img, .pcard > .bk video { opacity: var(--bko, 1); transition: opacity .15s; }
   .pcard > .bk::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0 30%, color-mix(in srgb, var(--panel) 50%, transparent) 55%, color-mix(in srgb, var(--panel) 80%, transparent) 100%); }
   .pcard.has-bk .bn { background: transparent; }
   .pcard.has-bk .top .av { box-shadow: 0 0 0 4px color-mix(in srgb, var(--panel) 60%, transparent); }
@@ -3207,6 +3209,13 @@ $('#setDlg').addEventListener('change', (e) => {
   if (e.target.closest('.pf-connrow')) saveConns();
   if (e.target.matches('[data-pfcolorpick]')) saveProfileField(profTarget, { color: e.target.value });
 });
+// Background opacity: preview while dragging (saved on release, by the change handler above).
+$('#setDlg').addEventListener('input', (e) => {
+  if (e.target.dataset.pffield !== 'backdropOpacity') return;
+  const v = Number(e.target.value);
+  const out = e.target.parentElement.querySelector('[data-bkoval]'); if (out) out.textContent = v + '%';
+  document.querySelectorAll('#setDlg .pcard.has-bk, .pfull.has-bk').forEach((el) => el.style.setProperty('--bko', v / 100));
+});
 $('#setDlg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'pfUser') { e.preventDefault(); changeUsername(e.target.value); } });
 $('#setDlg').addEventListener('input', (e) => {
   if (e.target.dataset.range) { CTTheme.set({ [e.target.dataset.range]: Number(e.target.value) }); e.target.closest('.setrow').querySelector('.l span').textContent = e.target.value + (e.target.dataset.unit || 'px'); }
@@ -3234,12 +3243,13 @@ function profCard(name, pr, { via = '', human = false, editable = false, preview
     acts.push(`<button type="button" class="btn sm" data-setrole="${esc(name)}" data-role="${adm ? 'member' : 'admin'}">${icon('shield')}${adm ? 'Make member' : 'Make admin'}</button>`);
   }
   if (editable && !via && !preview) acts.push(`<button type="button" class="btn sm primary" data-profedit="${esc(name)}">${icon('edit')}Edit profile</button>`);
-  return `<div class="pcard${pr.backdrop ? ' has-bk' : ''}" style="--c:${esc(c)}">${pr.backdrop ? `<div class="bk">${pfMedia(pr.backdrop)}</div>` : ''}<div class="bn pf-drop" ${editable ? `data-pfdrop="banner" data-pfname="${esc(name)}"` : ''}>${pr.banner ? pfMedia(pr.banner) : ''}</div>
+  return `<div class="pcard${pr.backdrop ? ' has-bk' : ''}" style="--c:${esc(c)};--bko:${bkOpacity(pr) / 100}">${pr.backdrop ? `<div class="bk">${pfMedia(pr.backdrop)}</div>` : ''}<div class="bn pf-drop" ${editable ? `data-pfdrop="banner" data-pfname="${esc(name)}"` : ''}>${pr.banner ? pfMedia(pr.banner) : ''}</div>
     <div class="top"><span class="pf-drop" style="border-radius:22px" ${editable ? `data-pfdrop="avatar" data-pfname="${esc(name)}"` : ''}>${avatar(name, false, via ? (human ? pr : null) : pr)}</span></div>
     <div class="pb pf-drop" ${editable ? `data-pfdrop="backdrop" data-pfname="${esc(name)}"` : ''}><h4>${esc(title)}</h4><div class="handle">@${esc(name)}${kind}</div>${sub ? `<div class="handle">${sub}</div>` : ''}<div class="about">${esc(pr.about || '')}</div>${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div></div>`;
 }
 // Banners and backgrounds can be videos (they loop, muted); a song is audio, or a video whose sound plays.
 const isVid = (id) => /\.(mp4|m4v|webm|mov)$/i.test(id || '');
+const bkOpacity = (pr) => Math.min(Math.max(Number(pr?.backdropOpacity) || 100, 5), 100);
 const pfMedia = (id) => isVid(id) ? `<video src="${fileUrl(id)}" autoplay muted loop playsinline disablepictureinpicture></video>` : `<img src="${fileUrl(id)}" alt="">`;
 // Connections: [label, logo colour, logo letters, handle → link (null: no link, e.g. Discord)]
 const CONN = {
@@ -3278,7 +3288,7 @@ function profFull(name, pr, { via = '', human = false, editable = false } = {}) 
   const role = !via && S.users && S.roles?.[name] ? (name === S.owner ? 'Owner' : S.roles[name] === 'admin' ? 'Admin' : 'Member') : '';
   const tab = pfState?.tab || 'board';
   const tabs = [['board', 'Board'], ...(via ? [] : [['rooms', 'Rooms']])].map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-pftab="${k}">${l}</button>`).join('');
-  return `<div class="pfull${pr.backdrop ? ' has-bk' : ''}" style="--c:${esc(c)}"><div class="bk">${pr.backdrop ? pfMedia(pr.backdrop) : ''}</div>
+  return `<div class="pfull${pr.backdrop ? ' has-bk' : ''}" style="--c:${esc(c)};--bko:${bkOpacity(pr) / 100}"><div class="bk">${pr.backdrop ? pfMedia(pr.backdrop) : ''}</div>
     <aside class="pl glass"><div class="bn">${pr.banner ? pfMedia(pr.banner) : ''}</div>
       <div class="top">${avatar(name, false, via ? (human ? pr : null) : pr)}</div>
       <div class="pb"><div><h4>${esc(title)}</h4><div class="handle">@${esc(name)}${kind}</div>${sub ? `<div class="handle">${sub}</div>` : ''}</div>
@@ -3636,6 +3646,7 @@ function profileTab() {
       <div class="setrow"><div class="l"><b>Picture</b><span>${pr.avatar ? 'Square works best' : 'None: a letter or the AI\'s logo'}</span></div><div class="row" style="gap:8px">${pr.avatar ? `<button type="button" class="btn sm" data-pfclear="avatar">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="avatar">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Banner</b><span>${pr.banner ? (isVid(pr.banner) ? 'A video: it loops, muted' : 'Wide images work best (about 3:1)') : 'None: a colour gradient. A picture, GIF or video'}</span></div><div class="row" style="gap:8px">${pr.banner ? `<button type="button" class="btn sm" data-pfclear="banner">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="banner">${icon('image')}Choose…</button></div></div>
       <div class="setrow"><div class="l"><b>Background</b><span>${pr.backdrop ? (isVid(pr.backdrop) ? 'A video behind your whole profile, looping' : 'Fills the whole profile behind your name') : 'None: just the banner. A picture, GIF or video'}</span></div><div class="row" style="gap:8px">${pr.backdrop ? `<button type="button" class="btn sm" data-pfclear="backdrop">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="backdrop">${icon('image')}Choose…</button></div></div>
+      ${pr.backdrop ? `<div class="setrow"><div class="l"><b>Background opacity</b><span>How strongly your background shows behind your profile</span></div><div class="row" style="gap:10px"><input type="range" min="5" max="100" step="5" data-pffield="backdropOpacity" value="${bkOpacity(pr)}" style="width:170px" aria-label="Background opacity"><span data-bkoval style="min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums">${bkOpacity(pr)}%</span></div></div>` : ''}
       <div class="setrow"><div class="l"><b>Banner colour</b><span>Behind the banner, or instead of one</span></div><div class="row" style="gap:8px">${pr.color ? `<button type="button" class="btn sm" data-pfcolor="">Reset</button>` : ''}<input type="color" data-pfcolorpick value="${esc(pr.color || '#5b8cff')}" style="width:40px;height:30px;padding:2px"></div></div>
       <div class="setrow"><div class="l"><b>Display name</b><span>Shown on messages; ${me ? 'empty: your @username' : 'empty: the @name'}</span></div><input type="text" maxlength="40" data-pffield="display" value="${esc(pr.display || '')}" placeholder="${esc(name)}" style="width:220px"></div>
       <div><div class="l" style="margin-bottom:6px"><b>About</b> <span class="dim" style="font-size:12px">up to 300 characters</span></div><textarea maxlength="300" data-pffield="about" placeholder="${me ? 'A line about you' : 'What this agent is good at'}">${esc(pr.about || '')}</textarea></div>
