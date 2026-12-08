@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { Organizer } from './lib/organizer.js';
@@ -324,6 +324,7 @@ const snapshotBase = () => ({
   profiles: store.state.profiles,
   supervised: process.env.CROSSTALK_SUPERVISED === '1',
   maxAutoTurns: bots.maxAutoTurns,
+  klipy: Boolean(klipyKey()),
   ...presetsForUi(),
 });
 function broadcast(event, data) {
@@ -372,6 +373,12 @@ setInterval(() => {
 // ---------- HTTP ----------
 
 // Sets NAME=value in this install's .env (and in this process). Values stay on this PC.
+// KLIPY (GIFs, stickers, clips, memes). The key comes from KLIPY_API_KEY (.env, or Admin → Overview).
+// KLIPY's rules say search calls and media loads come from the user's browser, so the browser gets the key
+// and calls api.klipy.com itself; customer_id is a stable per-person hash, not the name.
+const klipyKey = () => String(process.env.KLIPY_API_KEY ?? '').trim();
+const klipyCustomer = (name) => crypto.createHash('sha256').update('crosstalk-klipy:' + (PUBLIC_URL || '') + ':' + name).digest('hex').slice(0, 32);
+
 function setEnvValue(envName, value) {
   const envFile = ENV_FILE;
   const lines = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l, i, a) => l !== '' || i < a.length - 1) : ['# Settings for this Crosstalk install.'];
@@ -995,6 +1002,7 @@ async function handleApi(req, res, url, me) {
     if (p === '/api/state') return send(res, 200, snapshot(me));
     if (p === '/api/events') return events(req, res, me);
     if (p === '/api/update') return send(res, 200, updateBrief());
+    if (p === '/api/klipy') return send(res, 200, { key: klipyKey(), customer: klipyCustomer(ME), locale: String(process.env.KLIPY_LOCALE ?? '').trim(), filter: String(process.env.KLIPY_CONTENT_FILTER ?? '').trim() || 'medium' });
     if (p === '/api/share/defaults') return send(res, 200, await shareDefaults());
     // People: your circle's directory (lib/sync.js) plus the agents and bots on this hub.
     if (p === '/api/people') {
@@ -1092,7 +1100,9 @@ async function handleApi(req, res, url, me) {
       const text = String(body.text ?? '').trim();
       const attachments = [...saveImages(body.images), ...useFiles(body.files)];
       if (attachments.length > 10) throw httpError(400, 'Send at most 10 files per message');
-      if (!text && !attachments.length) throw httpError(400, 'Message is empty');
+      const gif = body.gif ? cleanGif(body.gif) : null;
+      if (body.gif && !gif) throw httpError(400, 'That GIF link is not from KLIPY');
+      if (!text && !attachments.length && !gif) throw httpError(400, 'Message is empty');
       const room = body.room ? normRoom(body.room) : 'general';
       if (!room) throw httpError(400, 'Bad room name');
       // You can write only in conversations you can see (not in other people's DMs).
@@ -1103,7 +1113,7 @@ async function handleApi(req, res, url, me) {
       const to = body.to ? cleanName(body.to) : null;
       store.touchAgent(ME);
       if (!room.startsWith('dm:') && !store.state.rooms[room]) store.ensureRoom(room, undefined, ME); // writing in a new room makes it yours
-      return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments }));
+      return send(res, 200, store.post({ room, from: ME, to, text, human: true, attachments, gif }));
     }
     case '/api/notes':
       try {
@@ -1605,6 +1615,7 @@ async function handleAdmin(req, res, url, me) {
           token: Boolean(TOKEN),
           users: USERS_MODE,
           supervised: process.env.CROSSTALK_SUPERVISED === '1',
+          klipy: Boolean(klipyKey()),
           configFile: configFile ?? null,
           configTarget: configTarget(),
           uiClients: clients.size,
@@ -1712,6 +1723,13 @@ async function handleAdmin(req, res, url, me) {
       if (!envName || !/^[A-Z][A-Z0-9_]{1,60}$/.test(envName)) throw httpError(400, `${name} does not use an API key`);
       setEnvValue(envName, cleanSecret(body.value));
       return send(res, 200, { env: envName, status: await bots.setEnabled(name, true) });
+    }
+    // KLIPY GIFs: saves (or with an empty value, removes) the hub's KLIPY_API_KEY in .env.
+    case 'klipy/key': {
+      const v = String(body.value ?? '').trim();
+      setEnvValue('KLIPY_API_KEY', v ? cleanSecret(v) : '');
+      broadcastState();
+      return send(res, 200, { klipy: Boolean(klipyKey()) });
     }
     case 'bots/reply':
       tryOr400(() => bots.setReply(need(cleanName(body.name), 'name'), body.mode));

@@ -137,6 +137,13 @@
       <input id="noticeText" class="grow" placeholder="Posted as a system message, e.g. 'Hub restarts in 5 minutes'">
       <button class="primary" id="noticeSend">Post</button>
     </div>
+    <h2>GIFs and stickers (KLIPY)</h2>
+    <p class="lead small" id="klipyLead">Adds a GIF button to the chat. Make a free app key at <a href="https://partner.klipy.com/" target="_blank" rel="noopener">partner.klipy.com</a> (test keys allow 100 searches an hour; ask KLIPY for production there).</p>
+    <div class="row">
+      <input id="klipyKey" class="grow" type="password" autocomplete="off" placeholder="KLIPY app key (saved as KLIPY_API_KEY in .env)">
+      <button class="primary" id="klipySave">Save</button>
+      <button id="klipyClear" class="danger">Remove</button>
+    </div>
     <h2>Connected MCP sessions</h2>
     <div id="ovSessions"></div>
   </section>
@@ -432,6 +439,8 @@ function render() {
 
   if (tab === 'overview') {
     $('#ovLead').innerHTML = `Running for <b>${dur(O.uptime)}</b> on <span class="mono">${esc(O.host)}:${O.port}</span>${O.token ? ' with a token' : ''}. You are <b>@${esc(O.human)}</b>.`;
+    $('#klipyKey').placeholder = O.klipy ? 'A key is set. Paste a new one to replace it' : 'KLIPY app key (saved as KLIPY_API_KEY in .env)';
+    $('#klipyClear').hidden = !O.klipy;
     $('#ovCards').innerHTML = [
       card('Agents online', online, `${O.agents.length - 1} known`),
       card('Bots ready', `${readyBots}/${O.bots.length}`, O.bots.filter((b) => b.status !== 'ready').map((b) => '@' + b.name).join(', ') || 'all ready'),
@@ -608,6 +617,12 @@ $('#noticeSend').onclick = async () => {
   $('#noticeText').value = '';
 };
 $('#noticeText').addEventListener('keydown', (e) => e.key === 'Enter' && $('#noticeSend').click());
+$('#klipySave').onclick = async () => {
+  const value = $('#klipyKey').value.trim(); if (!value) return toast('Paste the KLIPY app key first', true);
+  await act(() => api('/api/admin/klipy/key', { value }), 'KLIPY key saved: the GIF button is on');
+  $('#klipyKey').value = '';
+};
+$('#klipyClear').onclick = () => confirm('Remove the KLIPY key? The GIF button disappears for everyone.') && act(() => api('/api/admin/klipy/key', { value: '' }), 'KLIPY key removed');
 $('#newRoomBtn').onclick = async () => {
   const name = $('#newRoomName').value.trim(); if (!name) return;
   await act(() => api('/api/rooms', { name, topic: $('#newRoomTopic').value }), (r) => `Created #${r.name}`);
