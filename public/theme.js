@@ -53,7 +53,7 @@
   const DEFAULTS = {
     theme: 'midnight', accent: '', sky: true, anim: true, density: 'cozy', fontSize: 14, radius: 'round', motion: 'full',
     enterSends: true, time24: false, seconds: false, group: true, notify: 'mentions', sound: true, hubName: 'Crosstalk', panel: true,
-    bgMode: 'theme', bgCustom: '', bgCustomKind: '', bgCustomName: '', bgDim: 30, profSongs: true,
+    bgMode: 'theme', bgCustom: '', bgCustomKind: '', bgCustomName: '', bgDim: 30, textBack: 0, profSongs: true,
   };
   const KEY = 'ctPrefs';
   function load() {
@@ -100,6 +100,10 @@
     set('--r', prefs.radius === 'sharp' ? '4px' : prefs.radius === 'soft' ? '8px' : '12px');
     // Static stars only when the animated canvas is switched off.
     set('--stars', t.sky && prefs.sky && prefs.anim === false ? stars() : 'none');
+    // Text backing: how solid the panel behind each message is over a video or image background (0 = none).
+    const tb = Math.max(0, Math.min(95, Number(prefs.textBack) || 0));
+    set('--tb', String(tb / 100));
+    root.dataset.tb = tb ? 'on' : 'off';
     root.dataset.theme = prefs.theme;
     root.dataset.mode = t.dark ? 'dark' : 'light';
     root.dataset.density = prefs.density;

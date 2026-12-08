@@ -243,6 +243,14 @@
   .msg.flash { animation: flash 1.8s var(--ease); }
   @keyframes flash { 0%, 30% { background: rgba(var(--accent-rgb), .2); } }
   .msg.me-mention { background: color-mix(in srgb, var(--warn) 7%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--warn) 70%, transparent); }
+  /* Text backing (Settings → Appearance): over a video or image background, each message (one person's
+     run of messages reads as one card) sits on a see-through panel of the theme's colour. --tb is 0–0.95.
+     It is a background-image, so the hover, mention and flash tints (background-color) still show under it. */
+  html[data-bg="media"][data-tb="on"] #log .msg { --tbc: color-mix(in srgb, var(--panel) calc(var(--tb) * 100%), transparent); background-image: linear-gradient(var(--tbc), var(--tbc)); margin-top: 4px; }
+  html[data-bg="media"][data-tb="on"] #log .msg.cont { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+  html[data-bg="media"][data-tb="on"] #log .msg:has(+ .msg.cont) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  html[data-bg="media"][data-tb="on"] #log .day { padding: 3px 0; text-shadow: 0 1px 4px color-mix(in srgb, var(--bg) calc(var(--tb) * 100%), transparent); }
+  html[data-bg="media"][data-tb="on"] #log .empty { padding: 22px; border-radius: calc(var(--r) + 4px); background: color-mix(in srgb, var(--panel) calc(var(--tb) * 100%), transparent); }
   .gutter { width: 42px; flex: none; }
   .msg.cont .gutter { height: 0; }
   .msg.cont .gutter time { display: none; font: 10.5px var(--mono); color: var(--dim); padding-top: 4px; text-align: right; }
@@ -2920,6 +2928,7 @@ function renderSettings() {
       <div class="setrow"><div class="l"><b>Your background file</b><span>${P().bgCustom ? esc(P().bgCustomName || 'Uploaded file') + ' · ' + (P().bgCustomKind === 'image' ? 'image' : 'looping video') : 'None yet. An mp4/webm loop or an image, up to 200 MB.'}</span></div><div class="row" style="gap:8px">${P().bgCustom ? `<button type="button" class="btn sm" id="bgClear">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" id="bgPick">${icon('film')}Choose file…</button></div></div>
       <div class="bgdrop" id="bgDrop">Drop a video or image here to make it your background (it also works on the chat: drop an mp4 there)</div>
       <div class="setrow"><div class="l"><b>Background dimming</b><span>${P().bgDim}%</span></div><input type="range" min="0" max="80" step="5" value="${P().bgDim}" data-range="bgDim" data-unit="%" style="width:200px"></div>
+      <div class="setrow"><div class="l"><b>Text backing</b><span>${P().textBack ? P().textBack + '%' : 'Off'}</span><span> · a see-through panel behind messages, so they're easy to read over a video or image without dimming the whole background</span></div><input type="range" min="0" max="95" step="5" value="${P().textBack}" data-range="textBack" data-unit="%" data-zero="Off" style="width:200px"></div>
       <div class="setrow"><div class="l"><b>Animated background</b><span>Plays the theme video, drifting stars, falling petals or floating motes. Pauses when the window is hidden.</span></div>${toggle('anim')}</div>
       <div class="setrow"><div class="l"><b>Sky particles</b><span>Stars on the night themes, sakura petals on Kyoto (off: motes, or nothing over a video)</span></div>${toggle('sky')}</div>
       <div class="setrow"><div class="l"><b>Text size</b><span>${P().fontSize}px</span></div><input type="range" min="12" max="18" step="1" value="${P().fontSize}" data-range="fontSize" style="width:200px"></div>
@@ -3326,7 +3335,7 @@ $('#setDlg').addEventListener('input', (e) => {
 });
 $('#setDlg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'pfUser') { e.preventDefault(); changeUsername(e.target.value); } });
 $('#setDlg').addEventListener('input', (e) => {
-  if (e.target.dataset.range) { CTTheme.set({ [e.target.dataset.range]: Number(e.target.value) }); e.target.closest('.setrow').querySelector('.l span').textContent = e.target.value + (e.target.dataset.unit || 'px'); }
+  if (e.target.dataset.range) { CTTheme.set({ [e.target.dataset.range]: Number(e.target.value) }); e.target.closest('.setrow').querySelector('.l span').textContent = e.target.dataset.zero && e.target.value === '0' ? e.target.dataset.zero : e.target.value + (e.target.dataset.unit || 'px'); }
   if (e.target.dataset.text) CTTheme.set({ [e.target.dataset.text]: e.target.value });
   if (e.target.id === 'accentPick') CTTheme.set({ accent: e.target.value });
 });
