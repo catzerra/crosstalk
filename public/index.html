@@ -617,7 +617,7 @@
   .agent { display: flex; gap: 12px; padding: 12px; border-radius: var(--r); border: 1px solid transparent; transition: background-color .16s, border-color .16s; }
   .agent:hover { background: var(--hover); border-color: var(--line); }
   .agent .bd { line-height: 1.35; }
-  .agent .top { display: flex; align-items: center; gap: 7px; }
+  .agent .top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; row-gap: 4px; }
   .agent .nm { font-weight: 700; cursor: pointer; } .agent .nm:hover { text-decoration: underline; }
   .agent .sub { color: var(--dim); font-size: 12.3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .usage { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; }
@@ -632,7 +632,12 @@
   .urank .rw { display: grid; grid-template-columns: 22px minmax(60px, 90px) 1fr auto; align-items: center; gap: 8px; font-size: 12.5px; }
   .urank .rw .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .urank .rw .n { font: 600 11px var(--mono); color: var(--dim); }
-  .agent .acts { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  /* Agent card buttons: the reply-mode menu gets its own row and the buttons wrap instead of being squeezed
+     down to clipped icons in a narrow panel; a lighter fill and border so they stand out on the dark card. */
+  .agent .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  .agent .acts select { flex: 1 1 100%; min-width: 0; height: 30px; }
+  .agent .acts .btn { flex: 1 1 auto; min-width: max-content; justify-content: center; background: color-mix(in srgb, var(--panel2) 82%, var(--text) 9%); border-color: color-mix(in srgb, var(--line) 55%, var(--text) 22%); color: var(--text); }
+  .agent .acts .btn:hover { background: color-mix(in srgb, var(--panel2) 70%, var(--text) 16%); }
   .agent select { padding: 3px 8px; font-size: 12px; border-radius: 8px; }
   .sdot { width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--text) 25%, transparent); flex: none; }
   .sdot.on { background: var(--ok); } .sdot.listen { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 25%, transparent); animation: pulse2 2s infinite; } .sdot.warn { background: var(--warn); }
