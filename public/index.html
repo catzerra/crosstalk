@@ -426,6 +426,10 @@
   .pic:hover .pdl, .pic:focus-within .pdl { opacity: 1; }
   .pic .pdl:hover { background: #000d; }
   @media (hover: none) { .pic .pdl { opacity: 1; } }
+  .pic .pfav { position: absolute; top: 8px; right: 46px; width: 32px; height: 32px; border-radius: 9px; opacity: 0; }
+  .pic .pfav svg { width: 16px; height: 16px; }
+  .pic:hover .pfav, .pic:focus-within .pfav, .pic .pfav.on { opacity: 1; }
+  @media (hover: none) { .pic .pfav { opacity: 1; } }
   /* Files panel: everything shared in the rooms you can see */
   .fchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   .fchips button { height: 28px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -1355,7 +1359,12 @@ function fileHtml(f) {
   return `<div class="fwrap">${media}${card}</div>`;
 }
 // A picture: just the image (click to zoom) and a download button over its corner.
-const picHtml = (f) => `<span class="pic"><img src="${fileUrl(f.id)}" alt="${esc(f.name)}" title="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy"><a class="pdl" href="${fileHref(f, true)}" download="${esc(f.name)}" title="Download ${esc(f.name)}">${icon('download')}</a></span>`;
+const picFav = (f) => {
+  if (!S.klipy || !/\.gif$/.test(f.id)) return '';
+  const on = gifFaved({ provider: 'file', id: f.id });
+  return `<button type="button" class="gfav pfav${on ? ' on' : ''}" data-gfk="file:${esc(f.id)}" data-gfavfile="${esc(f.id)}" data-gname="${esc(f.name || '')}" title="${on ? 'Remove from favorites' : 'Add to favorites'}">${icon('star')}</button>`;
+};
+const picHtml = (f) => `<span class="pic"><img src="${fileUrl(f.id)}" alt="${esc(f.name)}" title="${esc(f.name)}" data-zoom="${esc(f.id)}" loading="lazy">${picFav(f)}<a class="pdl" href="${fileHref(f, true)}" download="${esc(f.name)}" title="Download ${esc(f.name)}">${icon('download')}</a></span>`;
 function attHtml(m) {
   const all = m.attachments || [];
   if (!all.length) return '';
@@ -1519,8 +1528,11 @@ function connect() {
   let gotState = false, profSig = '', botSig = null;
   const onState = (data) => {
     gotState = true;
+    const klipyWas = Boolean(S.klipy);
     S = data;
     $('#gifBtn').hidden = !S.klipy;
+    // GIFs switched on or off: redraw so uploaded GIFs get (or lose) their favourite star.
+    if (klipyWas !== Boolean(S.klipy) && cache.get(current)?.length) renderLog();
     if (S.klipy && !GIF.favs) gifLoadFavs().then((l) => { if (l.length) document.querySelectorAll('#log .gfav[data-gfk]').forEach((b) => b.classList.toggle('on', l.some((x) => gifKey(x) === b.dataset.gfk))); });
     if (!S.klipy) $('#gifPop').hidden = true;
     // Someone changed their picture, banner or name: redraw the messages already on screen too.
@@ -2114,10 +2126,10 @@ async function klipyCfg() {
   return GIF.cfg;
 }
 // Favourites: kept on the hub per person (GET /api/gifs/favs, POST /api/gifs/fav), so they follow you to other devices.
-const gifKey = (g) => `${g.kind}:${g.id || g.url || g.mp4}`;
+const gifKey = (g) => `${g.provider === 'file' ? 'file' : g.kind}:${g.id || g.url || g.mp4}`;
 GIF.favs = null;
 const gifFaved = (g) => Boolean(GIF.favs?.some((x) => gifKey(x) === gifKey(g)));
-const gifPlain = (x) => ({ kind: x.kind, id: x.id, title: x.title, url: x.url, mp4: x.mp4, still: x.still, w: x.w, h: x.h });
+const gifPlain = (x) => (x.provider === 'file' ? { provider: 'file', id: x.id, title: x.title, w: x.w, h: x.h } : { kind: x.kind, id: x.id, title: x.title, url: x.url, mp4: x.mp4, still: x.still, w: x.w, h: x.h });
 async function gifLoadFavs() { if (!GIF.favs && S.klipy) GIF.favs = await api('/api/gifs/favs').catch(() => null); return GIF.favs || []; }
 async function gifToggleFav(g) {
   const on = !gifFaved(g);
@@ -2135,7 +2147,7 @@ async function gifShowFavs() {
   const all = await gifLoadFavs();
   if (seq !== GIF.seq) return;
   const q = GIF.q.toLowerCase();
-  GIF.items = all.filter((x) => !q || (x.title || '').toLowerCase().includes(q)).map((x) => ({ ...x, thumb: x.kind === 'clip' && x.mp4 ? '' : x.url || '' }));
+  GIF.items = all.filter((x) => !q || (x.title || '').toLowerCase().includes(q)).map((x) => ({ ...x, thumb: x.provider === 'file' ? fileUrl(x.id) : x.kind === 'clip' && x.mp4 ? '' : x.url || '' }));
   GIF.more = false; GIF.busy = false;
   $('#gifGrid').innerHTML = GIF.items.length ? GIF.items.map(gifTile).join('') : `<div class="gmsg">${q ? `No favorites match “${esc(GIF.q)}”` : 'No favorites yet. Tap the star on a GIF here or in the chat to keep it.'}</div>`;
   $('#gifNote').textContent = `${all.length} favorite${all.length === 1 ? '' : 's'}`;
@@ -2199,7 +2211,7 @@ async function gifSend(x) {
   gifOpen(false); input.focus();
   const p = dmParties(current);
   const to = p && p.includes(S.human) ? p.find((n) => n !== S.human) : undefined;
-  try { await api('/api/messages', { room: current, to, text: '', gif: gifPlain(x) }); }
+  try { await api('/api/messages', x.provider === 'file' ? { room: current, to, text: '', files: [{ id: x.id, name: x.title || x.id }] } : { room: current, to, text: '', gif: gifPlain(x) }); }
   catch (err) { showError(err); }
 }
 $('#gifGrid').addEventListener('click', (e) => {
@@ -2227,6 +2239,12 @@ async function gifDownload(g) {
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   } catch { window.open(src, '_blank', 'noopener'); }
 }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-gfavfile]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const img = b.closest('.pic')?.querySelector('img');
+  gifToggleFav({ provider: 'file', kind: 'gif', id: b.dataset.gfavfile, title: b.dataset.gname || '', w: img?.naturalWidth || 0, h: img?.naturalHeight || 0 });
+}, true);
 document.addEventListener('click', (e) => {
   const b = e.target.closest('#log [data-gfavmsg], #log [data-gdl]'); if (!b) return;
   e.preventDefault(); e.stopPropagation();
