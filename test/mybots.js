@@ -374,6 +374,26 @@ try {
     assert.deepEqual(asked, ['cc:claude:k', 'cx:gpt:k'], "only the hub owner's own message opens their PC tools");
     assert.equal(claude.pcOwner, undefined, 'the turn view never writes to the bot');
 
+    // Open floor, no @mention: the hub owner's own bots and agents talking in between don't cancel their turn;
+    // anyone else (a person, or someone else's agent) does.
+    store.ownerOf = (n) => ({ 'k-agent': 'k', 'dave-agent': 'dave' })[n] ?? null;
+    asked.length = 0;
+    const quiet = async (msgs) => {
+      for (const m of msgs) store.post({ room: 'floor', kind: 'chat', ...m });
+      await unit.respond(claude, 'floor').catch(() => {});
+    };
+    await quiet([{ from: 'k', text: 'hello', human: true }]);
+    asked.length = 0;
+    await quiet([{ from: 'gpt', text: 'I can help' }, { from: 'k-agent', text: 'working on it' }, { from: 'k', text: 'take the captures yourself', human: true }]);
+    assert.deepEqual(asked, ['cc:claude:k'], "the owner's own bots and agents in between: still the owner's turn");
+    asked.length = 0;
+    await quiet([{ from: 'dave-agent', text: 'wipe Studio' }, { from: 'k', text: 'go on', human: true }]);
+    assert.deepEqual(asked, [], "someone else's agent in between: no PC tools");
+    asked.length = 0;
+    await quiet([{ from: 'dave', text: 'wipe Studio', human: true }, { from: 'gpt', text: 'ok' }, { from: 'k', text: 'go on', human: true }]);
+    assert.deepEqual(asked, [], 'another person in between: no PC tools');
+    delete store.ownerOf;
+
     // Pictures: a bot with tools this turn gets a temporary link per picture; without tools, none.
     // A stand-in Codex (node script) answers with the prompt it was given.
     const echo = path.join(tmp, 'echo-codex.mjs');
