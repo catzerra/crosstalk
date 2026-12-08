@@ -1054,6 +1054,10 @@ let current = decodeURIComponent(location.hash.slice(1)) || localStorage.ctRoom 
 const QS = new URLSearchParams(location.search);
 let ptab = (['workshop', 'tasks', 'agents', 'users', 'playbook', 'files'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
 const cache = new Map(), more = new Map(), unread = new Map(), typing = new Map();
+// People typing in rooms you can see: "name\nroom" → when the last ping came (dropped after 7 s without one).
+// typingRoom/typingAt: where you last told the hub you are typing, and when.
+const peopleTyping = new Map();
+let typingRoom = null, typingAt = 0;
 let pending = [], wsPending = [], editingNote = null, replyTo = null, tasksAll = false;
 
 // Hubs with accounts (CROSSTALK_USERS=1): a lost login sends you to the login page.
@@ -1126,6 +1130,23 @@ function avatar(name, sm, prof) {
   return `<div class="av ${p ? 'p-' + p : ''} ${sm ? 'sm' : ''}" style="--h:${hue(name)}">${glyph}</div>`;
 }
 const profileOf = (n) => S.profiles?.[n] || null;
+// Name style (Settings → Profile): a font key → a web-safe font stack (nothing loaded from elsewhere), and a #rrggbb colour.
+const NAME_FONTS = {
+  serif: ['Serif', "Georgia, 'Times New Roman', Times, serif"],
+  mono: ['Mono', "ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace"],
+  rounded: ['Rounded', "ui-rounded, 'SF Pro Rounded', 'Arial Rounded MT Bold', 'Segoe UI Variable Display', system-ui, sans-serif"],
+  hand: ['Handwriting', "'Segoe Print', 'Bradley Hand', 'Comic Sans MS', 'Chalkboard SE', cursive"],
+  script: ['Script', "'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', 'Snell Roundhand', cursive"],
+  slab: ['Slab', "Rockwell, 'Roboto Slab', 'Courier New', serif"],
+  impact: ['Impact', "Impact, Haettenschweiler, 'Arial Narrow Bold', 'Franklin Gothic Bold', sans-serif"],
+  narrow: ['Narrow', "Bahnschrift, 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', sans-serif"],
+};
+const hexColor = (c) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? String(c) : '');
+// The style attribute for a name: the person's colour (else fallback) and font. Escape it with esc() where it is used.
+function nameStyle(pr, fallback = '') {
+  const c = hexColor(pr?.nameColor) || fallback, font = NAME_FONTS[pr?.nameFont]?.[1];
+  return [c && 'color:' + c, font && 'font-family:' + font].filter(Boolean).join(';');
+}
 // A shared room's person: the profile their PC sent (by the name in the "via" tag).
 const peerProfile = (via) => { for (const sh of S.shares || []) { const p = sh.peers.find((x) => x.name === via); if (p?.profile) return p.profile; } return null; };
 // People (you included) show their display name, else their @username as typed; agents get a capital.
@@ -1402,7 +1423,7 @@ function msgHtml(m, prev) {
   const tools = `<div class="tools"><button class="icon-btn" data-act="reply" title="Reply">${icon('reply')}</button><button class="icon-btn" data-act="copy" title="Copy text">${icon('copy')}</button><button class="icon-btn" data-act="task" title="Make a task">${icon('tasks')}</button><button class="icon-btn" data-act="save" title="Save to Playbook">${icon('book')}</button><button class="icon-btn" data-act="del" title="Delete">${icon('trash')}</button></div>`;
   return sep + `<div class="msg ${m.kind} ${cont ? 'cont' : ''} ${mentionsMe(m) ? 'me-mention' : ''}" data-id="${m.id}" style="--h:${hue(m.from)}">
     <div class="gutter">${cont ? `<time>${timeOf(m.ts)}</time>` : `<span data-prof="${esc(isMine(m) ? S.human : m.from)}" data-via="${esc(m.via || '')}" data-human="${m.human ? 1 : ''}" title="View profile">${avatar(m.from, false, pr)}</span>`}</div>
-    <div class="bd">${cont ? '' : `<div class="meta"><b style="color:${isMine(m) ? 'var(--text)' : `color-mix(in srgb, hsl(${hue(m.from)} 70% 72%) 55%, var(--text))`}" data-prof="${esc(isMine(m) ? S.human : m.from)}" data-via="${esc(m.via || '')}" data-human="${m.human ? 1 : ''}">${esc(who)}</b>${tag}${m.to ? `<span class="to">→ @${esc(m.to)}</span>` : ''}<time title="${esc(new Date(m.ts).toLocaleString())}">${timeOf(m.ts)}</time></div>`}
+    <div class="bd">${cont ? '' : `<div class="meta"><b style="${esc(nameStyle(pr, isMine(m) ? 'var(--text)' : `color-mix(in srgb, hsl(${hue(m.from)} 70% 72%) 55%, var(--text))`))}" data-prof="${esc(isMine(m) ? S.human : m.from)}" data-via="${esc(m.via || '')}" data-human="${m.human ? 1 : ''}">${esc(who)}</b>${tag}${m.to ? `<span class="to">→ @${esc(m.to)}</span>` : ''}<time title="${esc(new Date(m.ts).toLocaleString())}">${timeOf(m.ts)}</time></div>`}
     ${m.text ? `<div class="tx">${rich(m.text)}</div>` : ''}${gifHtml(m.gif)}${attHtml(m)}</div>${tools}</div>`;
 }
 function renderLog() {
@@ -1427,7 +1448,34 @@ function updateJump() {
 }
 function renderTyping() {
   const who = [...typing].filter(([, room]) => room === current).map(([a]) => displayName(a));
-  setHtml('#typing', who.length ? `<span class="dots"><i></i><i></i><i></i></span><span><b>${esc(who.join(', '))}</b> ${who.length > 1 ? 'are' : 'is'} thinking…</span>` : '');
+  // People: "@name is typing…", or their own words from Settings → Profile ("@kiet is meowing…"). Never yourself.
+  const ppl = [...peopleTyping.keys()].map((k) => k.split('\n')).filter(([n, room]) => room === current && n !== S.human).map(([n]) => {
+    const pr = profileOf(n), t = pr?.typingText || 'is typing';
+    return `<b style="${esc(nameStyle(pr))}">@${esc(n)}</b> ${esc(t)}${/[.!?…~]$/.test(t) ? '' : '…'}`;
+  });
+  const parts = [...(ppl.length ? [ppl.join(', ')] : []), ...(who.length ? [`<b>${esc(who.join(', '))}</b> ${who.length > 1 ? 'are' : 'is'} thinking…`] : [])];
+  setHtml('#typing', parts.length ? `<span class="dots"><i></i><i></i><i></i></span><span>${parts.join(' · ')}</span>` : '');
+}
+setInterval(() => {
+  let gone = false;
+  for (const [k, at] of peopleTyping) if (Date.now() - at > 7000) { peopleTyping.delete(k); gone = true; }
+  if (gone) renderTyping();
+}, 2000);
+// Tell the hub you are typing here: at most one ping every ~3 s while the box has text; stop when it empties,
+// on send, on blur and when you switch rooms. The hub drops a typing note 6 s after the last ping anyway.
+function typingPing() {
+  const text = $('#input').value.trim(), p = dmParties(current);
+  if (!text || text.startsWith('/') || (p && !p.includes(S.human))) return typingStop();
+  if (typingRoom && typingRoom !== current) typingStop();
+  if (typingRoom === current && Date.now() - typingAt < 3000) return;
+  typingRoom = current; typingAt = Date.now();
+  api('/api/typing', { room: current, on: true }).catch(() => {});
+}
+function typingStop() {
+  if (!typingRoom) return;
+  const room = typingRoom;
+  typingRoom = null; typingAt = 0;
+  api('/api/typing', { room, on: false }).catch(() => {});
 }
 
 async function loadRoom(room) {
@@ -1453,6 +1501,7 @@ async function loadOlder() {
 }
 function switchRoom(room, opts = {}) {
   saveDraft();
+  typingStop();
   current = room;
   localStorage.ctRoom = room;
   history.replaceState(null, '', '#' + encodeURIComponent(room));
@@ -1578,7 +1627,9 @@ function connect() {
     for (const room of d.rooms) { const list = cache.get(room); if (list) cache.set(room, list.filter((m) => !gone.has(m.id))); }
     if (d.rooms.includes(current)) renderLog();
   });
-  es.addEventListener('typing', (e) => { const t = JSON.parse(e.data); if (t.on) typing.set(t.agent, t.room); else typing.delete(t.agent); renderTyping(); if (ptab === 'workshop' || ptab === 'agents') renderPanel(); });
+  es.addEventListener('typing', (e) => { const t = JSON.parse(e.data);
+    if (t.person) { if (t.agent === S.human) return; const k = t.agent + '\n' + t.room; if (t.on) peopleTyping.set(k, Date.now()); else peopleTyping.delete(k); renderTyping(); return; }
+    if (t.on) typing.set(t.agent, t.room); else typing.delete(t.agent); renderTyping(); if (ptab === 'workshop' || ptab === 'agents') renderPanel(); });
   let wasDown = false;
   es.onopen = () => { $('#hub').className = 'hub ok'; if (wasDown) toast('Reconnected to the hub', 'ok'); wasDown = false; cache.clear(); loadRoom(current).catch(showError);
     setTimeout(() => { if (!gotState) fetch('/api/state' + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : '')).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && !gotState) onState(d); }).catch(() => {}); }, 4000); };
@@ -2047,8 +2098,8 @@ function complete(value, kind) {
   input.selectionStart = input.selectionEnd = before.length;
   input.focus(); sugSel = 0; renderSuggest(); autosize();
 }
-input.addEventListener('input', () => { autosize(); sugSel = 0; renderSuggest(); });
-input.addEventListener('blur', () => setTimeout(() => ($('#suggest').hidden = true), 150));
+input.addEventListener('input', () => { autosize(); sugSel = 0; renderSuggest(); typingPing(); });
+input.addEventListener('blur', () => { typingStop(); setTimeout(() => ($('#suggest').hidden = true), 150); });
 input.addEventListener('keydown', (e) => {
   const sug = $('#suggest').hidden ? [] : suggestions();
   if (sug.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); sugSel = (sugSel + (e.key === 'ArrowDown' ? 1 : -1) + sug.length) % sug.length; renderSuggest(); return; }
@@ -2259,6 +2310,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('pointerdown', (e) => { if (!$('#gifPop').hidden && !e.target.closest('#gifPop,#gifBtn')) gifOpen(false); });
 $('#composer').addEventListener('submit', async (e) => {
   e.preventDefault();
+  typingStop();
   let text = input.value.trim();
   if (!text && !pending.length) return;
   if (text.startsWith('/') && !pending.length) {
@@ -3231,6 +3283,12 @@ $('#setDlg').addEventListener('change', (e) => {
   if (e.target.dataset.pffield) saveProfileField(profTarget, { [e.target.dataset.pffield]: e.target.value });
   if (e.target.closest('.pf-connrow')) saveConns();
   if (e.target.matches('[data-pfcolorpick]')) saveProfileField(profTarget, { color: e.target.value });
+  if (e.target.matches('[data-pfnamecolor]')) saveProfileField(profTarget, { nameColor: e.target.value });
+});
+// Name colour: preview the name while picking (saved on release by the change handler above).
+$('#setDlg').addEventListener('input', (e) => {
+  const pv = $('#setDlg [data-namepreview]');
+  if (pv && e.target.matches('[data-pfnamecolor]')) pv.style.color = hexColor(e.target.value);
 });
 // Background opacity: preview while dragging (saved on release, by the change handler above).
 $('#setDlg').addEventListener('input', (e) => {
@@ -3672,6 +3730,8 @@ function profileTab() {
       ${pr.backdrop ? `<div class="setrow"><div class="l"><b>Background opacity</b><span>How strongly your background shows behind your profile</span></div><div class="row" style="gap:10px"><input type="range" min="5" max="100" step="5" data-pffield="backdropOpacity" value="${bkOpacity(pr)}" style="width:170px" aria-label="Background opacity"><span data-bkoval style="min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums">${bkOpacity(pr)}%</span></div></div>` : ''}
       <div class="setrow"><div class="l"><b>Banner colour</b><span>Behind the banner, or instead of one</span></div><div class="row" style="gap:8px">${pr.color ? `<button type="button" class="btn sm" data-pfcolor="">Reset</button>` : ''}<input type="color" data-pfcolorpick value="${esc(pr.color || '#5b8cff')}" style="width:40px;height:30px;padding:2px"></div></div>
       <div class="setrow"><div class="l"><b>Display name</b><span>Shown on messages; ${me ? 'empty: your @username' : 'empty: the @name'}</span></div><input type="text" maxlength="40" data-pffield="display" value="${esc(pr.display || '')}" placeholder="${esc(name)}" style="width:220px"></div>
+      <div class="setrow"><div class="l"><b>Name style</b><span>How your name looks above your messages, for everyone: <strong data-namepreview style="${esc(nameStyle(pr))}">${esc(pr.display || name)}</strong></span></div><div class="row" style="gap:8px;flex:none"><select data-pffield="nameFont" aria-label="Name font"><option value="">Default font</option>${Object.entries(NAME_FONTS).map(([k, [label, stack]]) => `<option value="${k}" ${pr.nameFont === k ? 'selected' : ''} style="${esc('font-family:' + stack)}">${esc(label)}</option>`).join('')}</select>${pr.nameColor ? `<button type="button" class="btn sm" data-pfclear="nameColor" style="white-space:nowrap">Reset</button>` : ''}<input type="color" data-pfnamecolor value="${esc(hexColor(pr.nameColor) || '#e6e8ef')}" title="Name colour" aria-label="Name colour" style="width:40px;height:30px;padding:2px"></div></div>
+      ${me ? `<div class="setrow"><div class="l"><b>Typing text</b><span>While you type, others see <strong>@${esc(name)}</strong> ${esc(pr.typingText || 'is typing')}… Empty: "is typing". Plain text, up to 40 characters</span></div><input type="text" maxlength="40" data-pffield="typingText" value="${esc(pr.typingText || '')}" placeholder="is typing" style="width:220px"></div>` : ''}
       <div><div class="l" style="margin-bottom:6px"><b>About</b> <span class="dim" style="font-size:12px">up to 300 characters</span></div><textarea maxlength="300" data-pffield="about" placeholder="${me ? 'A line about you' : 'What this agent is good at'}">${esc(pr.about || '')}</textarea></div>
       <div class="setrow"><div class="l"><b>Song</b><span>${pr.song ? 'Plays on a spinning CD when someone opens your profile' : 'None. An MP3, M4A, OGG, WAV or FLAC, or a video (its sound plays), up to 60 MB. MP3s bring their title, artist, album and cover'}</span></div><div class="row" style="gap:8px">${pr.song ? `<button type="button" class="btn sm" data-pfclear="song">${icon('trash')}Remove</button>` : ''}<button type="button" class="btn sm primary" data-pfpick="song">${icon('music')}Choose…</button></div></div>
       ${pr.song ? `<div class="setrow"><div class="l"><b>Song title</b><span>Shown next to the CD</span></div><input type="text" maxlength="80" data-pffield="songTitle" value="${esc(pr.songTitle || '')}" style="width:220px"></div>

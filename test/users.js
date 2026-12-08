@@ -239,6 +239,62 @@ try {
   assert.equal((await bob.req('/api/workshop', { room: 'dm:echo1+owner', topic: 'x' })).status, 403);
   ok('DMs between people are private to them, for reading and writing');
 
+  // Name style (font key + #rrggbb) and typing text: validated on the server, seen by everyone.
+  assert.equal((await bob.req('/api/profile', { nameFont: 'comic; color:red' })).status, 400);
+  assert.equal((await bob.req('/api/profile', { nameColor: 'red' })).status, 400);
+  assert.equal((await bob.req('/api/profile', { nameColor: '#12345' })).status, 400);
+  assert.equal((await bob.req('/api/profile', { nameColor: '#123456;background:url(x)' })).status, 400);
+  assert.equal((await bob.req('/api/profile', { typingText: { html: 1 } })).status, 400);
+  const styled = await bob.req('/api/profile', { nameFont: 'serif', nameColor: '#FF8800', typingText: '  is <b>meowing</b>\n\t' + 'x'.repeat(60) });
+  assert.equal(styled.status, 200, styled.data.error);
+  assert.equal(styled.data.nameFont, 'serif');
+  assert.equal(styled.data.nameColor, '#ff8800');
+  assert.ok(styled.data.typingText.startsWith('is <b>meowing</b> x') && styled.data.typingText.length <= 40 && !/[\r\n\t]/.test(styled.data.typingText), styled.data.typingText);
+  const seen = (await carol.req('/api/state')).data.profiles.bob;
+  assert.equal(seen.nameColor, '#ff8800');
+  assert.equal(seen.nameFont, 'serif');
+  assert.equal(seen.typingText, styled.data.typingText);
+  const unstyled = (await bob.req('/api/profile', { nameFont: '', nameColor: null, typingText: 'is meowing' })).data;
+  assert.ok(!unstyled.nameFont && !unstyled.nameColor && unstyled.typingText === 'is meowing' && unstyled.display === 'Bob B');
+  ok('name font (from a list), name colour (#rrggbb) and typing text (plain, 40 chars) validated and shared');
+
+  // Typing: people's pings reach only those who can see the room, never themselves; stop, send and a 6 s silence end them.
+  const listen = (c) => {
+    const ctl = new AbortController(), events = [];
+    fetch(BASE + '/api/events', { headers: { cookie: [...c.jar].map(([k, v]) => `${k}=${v}`).join('; ') }, signal: ctl.signal }).then(async (res) => {
+      const dec = new TextDecoder();
+      let buf = '';
+      for await (const part of res.body) {
+        buf += dec.decode(part, { stream: true });
+        for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) {
+          const chunk = buf.slice(0, i), ev = /^event: (.*)$/m.exec(chunk)?.[1], data = /^data: (.*)$/m.exec(chunk)?.[1];
+          if (ev && data) events.push({ ev, data: JSON.parse(data) });
+        }
+      }
+    }).catch(() => {});
+    return { events, typing: () => events.filter((e) => e.ev === 'typing').map((e) => e.data), close: () => ctl.abort() };
+  };
+  const [tyB, tyC, tyO] = [listen(bob), listen(carol), listen(owner)];
+  await until(async () => [tyB, tyC, tyO].every((l) => l.events.length));
+  assert.equal((await bob.req('/api/rooms', { name: 'typing-den', private: true, members: ['carol'] })).status, 200);
+  const saw = (l, room, on) => l.typing().some((t) => t.agent === 'bob' && t.person && t.room === room && t.on === on);
+  for (const room of ['general', 'dm:bob+carol', 'typing-den']) assert.equal((await bob.req('/api/typing', { room, on: true })).data.ok, true);
+  await until(async () => saw(tyC, 'general', true) && saw(tyC, 'dm:bob+carol', true) && saw(tyC, 'typing-den', true) && saw(tyO, 'general', true));
+  assert.equal(saw(tyO, 'dm:bob+carol', true) || saw(tyO, 'typing-den', true), false, 'the owner sees no typing in a DM or private room they are not in');
+  assert.equal(tyB.typing().some((t) => t.person && t.agent === 'bob'), false, 'nobody sees their own typing');
+  assert.equal((await owner.req('/api/typing', { room: 'dm:bob+carol', on: true })).status, 403);
+  assert.equal((await owner.req('/api/typing', { room: 'typing-den', on: true })).status, 403);
+  assert.equal((await bob.req('/api/typing', { room: 'no-such-room', on: true })).data.ok, false);
+  await bob.req('/api/typing', { room: 'general', on: false });
+  await until(async () => saw(tyC, 'general', false) && saw(tyO, 'general', false));
+  await bob.req('/api/messages', { room: 'dm:bob+carol', text: 'done typing' });
+  await until(async () => saw(tyC, 'dm:bob+carol', false));
+  assert.equal(saw(tyC, 'typing-den', false), false);
+  await until(async () => saw(tyC, 'typing-den', false), 9000); // no ping for 6 s: it ends by itself
+  assert.equal(saw(tyO, 'typing-den', false), false);
+  [tyB, tyC, tyO].forEach((l) => l.close());
+  ok('typing: shown only to people who can see the room, not to yourself; ends on stop, on send and after 6 s');
+
   // Private rooms: the owner picks who may see them (admins included); bots only when on the list.
   const bobChan = (await bob.req('/api/state')).data.channels.find((c) => c.name === 'x');
   assert.ok(bobChan?.manage);

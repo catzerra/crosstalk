@@ -28,6 +28,18 @@ for (const f of ['public/theme.js']) {
     console.error(`  FAIL ${f}: ${e.message}`);
   }
 }
+// Name style + typing text: the page knows every font the server accepts, and sends typing pings.
+{
+  const { NAME_FONTS } = await import('../lib/store.js');
+  const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  const block = /const NAME_FONTS = \{([\s\S]*?)\n\};/.exec(html)?.[1] ?? '';
+  const keys = [...block.matchAll(/^\s*(\w+): \[/gm)].map((m) => m[1]);
+  const need = ['data-pffield="nameFont"', 'data-pfnamecolor', 'data-pffield="typingText"', "api('/api/typing'", 'nameStyle(pr, isMine(m)'];
+  if (keys.join() !== NAME_FONTS.join() || need.some((s) => !html.includes(s)) || /fonts\.googleapis|@font-face/.test(html)) {
+    bad++;
+    console.error(`  FAIL name style / typing: page fonts [${keys}] vs server [${NAME_FONTS}], missing: ${need.filter((s) => !html.includes(s)).join(', ') || 'none'}`);
+  }
+}
 if (bad) {
   console.error(`page: ${bad} script(s) don't parse`);
   process.exit(1);
