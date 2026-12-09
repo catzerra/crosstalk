@@ -92,6 +92,9 @@ function Set-Pref($key, $value) {
 
 # ---------- launching ----------
 function Quote([string]$s) { return "'" + $s.Replace("'", "''") + "'" }
+# For text handed to a program (claude.exe, node via codex.ps1): Windows PowerShell 5.1 doesn't escape double
+# quotes inside arguments, so do it here, or a prompt with "quotes" in it gets cut up.
+function QuoteArg([string]$s) { return Quote (($s.TrimEnd('\') -replace '(\\*)"', '$1$1\"')) }
 
 function Ensure-CodexTools($acct) {
     $cfg = Join-Path $acct.Home 'config.toml'
@@ -104,6 +107,24 @@ function Ensure-CodexTools($acct) {
     return $true
 }
 
+# Starting in a folder for the first time, the CLIs stop to ask "do you trust this folder?" before the prompt
+# runs. Picking the folder here and pressing Start is that answer, so record it for the account up front.
+function Set-ClaudeTrust([string]$configDir, [string]$folder) {
+    $file = Join-Path $configDir '.claude.json'
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    # Windows PowerShell 5.1 mangles quotes in arguments to programs, so the helper goes in a file.
+    $js = Join-Path $env:TEMP 'crosstalk-agents-trust.js'
+    Set-Content -LiteralPath $js -Encoding ASCII -Value 'const fs=require("fs");const [f,d]=process.argv.slice(2);const j=JSON.parse(fs.readFileSync(f,"utf8"));const k=d.replace(/\\/g,"/");j.projects??={};j.projects[k]??={};if(j.projects[k].hasTrustDialogAccepted!==true){j.projects[k].hasTrustDialogAccepted=true;fs.writeFileSync(f,JSON.stringify(j,null,2))}'
+    try { & node $js $file $folder 2>$null | Out-Null } catch {}
+}
+function Set-CodexTrust([string]$codexHome, [string]$folder) {
+    $cfg = Join-Path $codexHome 'config.toml'
+    if (-not (Test-Path -LiteralPath $cfg) -or $folder.Contains("'")) { return }
+    $text = Get-Content -LiteralPath $cfg -Raw
+    if ($text -and $text.Contains("[projects.'$folder']")) { return }
+    Add-Content -LiteralPath $cfg -Value "`r`n[projects.'$folder']`r`ntrust_level = `"trusted`"" -Encoding UTF8
+}
+
 function Start-AgentTerminal($acct, [string]$name, [string]$folder, [string]$brief, [bool]$join, [string]$mode, [bool]$signIn) {
     if (-not (Test-Path -LiteralPath $folder)) { [System.Windows.Forms.MessageBox]::Show("Folder not found:`n$folder", 'Crosstalk Agents') | Out-Null; return }
     if ($acct.Kind -eq 'codex' -and -not $signIn -and $join) { if (-not (Ensure-CodexTools $acct)) { return } }
@@ -112,7 +133,8 @@ function Start-AgentTerminal($acct, [string]$name, [string]$folder, [string]$bri
     $lines = New-Object System.Collections.ArrayList
     [void]$lines.Add('$Host.UI.RawUI.WindowTitle = ' + (Quote $title))
     [void]$lines.Add('Set-Location -LiteralPath ' + (Quote $folder))
-    $who = if ($brief) { $brief } else { 'ready for work from @k or the lead' }
+    $who = 'ready for work from @k or the lead'
+    if ($brief) { $who = ($brief -split "`n")[0].Trim(); if ($who.Length -gt 90) { $who = $who.Substring(0, 87) + '...' } }
     if ($acct.Kind -eq 'claude') {
         if ($acct.Home) { [void]$lines.Add('$env:CLAUDE_CONFIG_DIR = ' + (Quote $acct.Home)) } else { [void]$lines.Add('Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue') }
         $cli = New-Object System.Collections.ArrayList
@@ -126,11 +148,13 @@ function Start-AgentTerminal($acct, [string]$name, [string]$folder, [string]$bri
             if ($mode -eq 'auto') { [void]$cli.Add('--permission-mode'); [void]$cli.Add('auto') }
             elseif ($mode -eq 'edits') { [void]$cli.Add('--permission-mode'); [void]$cli.Add('acceptEdits') }
             [void]$cli.Add('-n'); [void]$cli.Add((Quote $name))
+            $prompt = $brief
             if ($join) {
                 $prompt = "Join Crosstalk: register as $name (chat '$title', workspace $folder, description: $who). Then read_messages, list_tasks and search_notes, and follow the Crosstalk work loop (wait_for_messages with mentions_only: true) until @k says stop. You have Astralis, Roblox Studio and Blender tools; follow the CLAUDE.md rules of this folder."
-                if ($brief) { $prompt += " Your job: $brief" }
-                [void]$cli.Add((Quote $prompt))
+                if ($brief) { $prompt += "`n`nYour job:`n$brief" }
             }
+            if ($prompt) { [void]$cli.Add((QuoteArg $prompt)) }
+            if ($acct.Home) { Set-ClaudeTrust $acct.Home $folder }
         }
         [void]$lines.Add('& ' + (Quote $claudeExe) + ' ' + ($cli -join ' '))
     } else {
@@ -140,11 +164,13 @@ function Start-AgentTerminal($acct, [string]$name, [string]$folder, [string]$bri
         } else {
             $cli = New-Object System.Collections.ArrayList
             if ($mode -eq 'auto' -or $mode -eq 'edits') { [void]$cli.Add('-s'); [void]$cli.Add('workspace-write'); [void]$cli.Add('-a'); [void]$cli.Add('on-request') }
+            $prompt = $brief
             if ($join) {
                 $prompt = "Join Crosstalk: register as $name (chat '$title', workspace $folder, description: $who). Then read_messages, list_tasks and search_notes, and follow the Crosstalk work loop (wait_for_messages with mentions_only: true) until @k says stop. Follow the AGENTS.md rules of this folder."
-                if ($brief) { $prompt += " Your job: $brief" }
-                [void]$cli.Add((Quote $prompt))
+                if ($brief) { $prompt += "`n`nYour job:`n$brief" }
             }
+            if ($prompt) { [void]$cli.Add((QuoteArg $prompt)) }
+            Set-CodexTrust $acct.Home $folder
             [void]$lines.Add('codex ' + ($cli -join ' '))
         }
     }
@@ -164,7 +190,7 @@ function Start-AgentTerminal($acct, [string]$name, [string]$folder, [string]$bri
 # ---------- window ----------
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Crosstalk Agents'
-$form.Size = New-Object System.Drawing.Size(560, 520)
+$form.Size = New-Object System.Drawing.Size(560, 650)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -215,25 +241,93 @@ Add-Label 'Folder it works in' 132
 $folderBox = New-Box 154 420
 $browse = New-Button 'Browse' 444 151 84
 
-Add-Label 'Job (optional): what it should work on' 192
-$briefBox = New-Box 214 512
-$briefBox.Multiline = $true; $briefBox.Height = 84; $briefBox.ScrollBars = 'Vertical'
+Add-Label 'Prompt: sent for you when it starts (paste your own, or pick a saved one)' 192
+$presetBox = New-Object System.Windows.Forms.ComboBox
+$presetBox.DropDownStyle = 'DropDownList'
+$presetBox.Location = New-Object System.Drawing.Point(16, 216); $presetBox.Width = 300
+$presetBox.BackColor = [System.Drawing.Color]::FromArgb(28, 34, 66); $presetBox.ForeColor = $form.ForeColor; $presetBox.FlatStyle = 'Flat'
+$form.Controls.Add($presetBox)
+$savePreset = New-Button 'Save prompt' 324 213 108
+$delPreset = New-Button 'Delete' 440 213 88
+$briefBox = New-Box 254 512
+$briefBox.Multiline = $true; $briefBox.Height = 150; $briefBox.ScrollBars = 'Vertical'; $briefBox.AcceptsReturn = $true
 
 $joinBox = New-Object System.Windows.Forms.CheckBox
-$joinBox.Text = 'Join Crosstalk and keep listening'; $joinBox.Checked = $true; $joinBox.AutoSize = $true
-$joinBox.Location = New-Object System.Drawing.Point(16, 310)
+$joinBox.Text = 'Join Crosstalk first and keep listening after the prompt'; $joinBox.Checked = $true; $joinBox.AutoSize = $true
+$joinBox.Location = New-Object System.Drawing.Point(16, 414)
 $form.Controls.Add($joinBox)
 
 $status = New-Object System.Windows.Forms.Label
-$status.Location = New-Object System.Drawing.Point(16, 340); $status.Size = New-Object System.Drawing.Size(512, 44)
+$status.Location = New-Object System.Drawing.Point(16, 444); $status.Size = New-Object System.Drawing.Size(512, 50)
 $status.ForeColor = [System.Drawing.Color]::FromArgb(150, 165, 220)
 $form.Controls.Add($status)
 
-$open = New-Button 'Open terminal' 16 396 200
-$open.BackColor = [System.Drawing.Color]::FromArgb(70, 92, 200)
-$signin = New-Button 'Sign in' 226 396 120
-$refresh = New-Button 'Refresh' 356 396 84
-$close = New-Button 'Close' 450 396 78
+$open = New-Button 'Start' 16 500 200
+$open.Height = 44
+$open.Font = New-Object System.Drawing.Font('Segoe UI', 12, [System.Drawing.FontStyle]::Bold)
+$open.BackColor = [System.Drawing.Color]::FromArgb(36, 150, 90)
+$open.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(70, 200, 130)
+$signin = New-Button 'Sign in' 226 505 110
+$refresh = New-Button 'Refresh' 344 505 88
+$close = New-Button 'Close' 440 505 88
+$form.AcceptButton = $null
+
+# ---------- saved prompts ----------
+$builtInPrompts = [ordered]@{
+    'Team worker (task board)' = "Take open tasks from the Crosstalk task board that fit your tools: claim one before you start, do it, post the result with pictures (renders, Studio captures), mark it done, then take the next. Ask @decision-lead or @k1-k for calls instead of waiting on @k. Only live publishes, deletes, money and server settings go to @k."
+    'Blender first, then Studio' = "Build the assets you are given Blender first: model, texture and render previews, post them for approval, and only bring approved ones into Roblox Studio (playbook note 'Assets: Blender first, then Roblox Studio'). Take the Studio queue on the hive before touching Studio and save the place when done."
+    'Reviewer (no edits)' = "Review what the other agents post (renders, Studio captures, code, notes) and reply with concrete, numbered fixes. Don't edit files or Studio yourself; hand the fix to whoever owns the work."
+    'Listen only' = ''
+}
+function Get-Prompts {
+    $all = [ordered]@{}
+    foreach ($k in $builtInPrompts.Keys) { $all[$k] = $builtInPrompts[$k] }
+    $mine = $prefs.PSObject.Properties['prompts']
+    if ($mine) { foreach ($p in $mine.Value.PSObject.Properties) { $all[$p.Name] = [string]$p.Value } }
+    return $all
+}
+function Load-Prompts([string]$select) {
+    $presetBox.Items.Clear()
+    [void]$presetBox.Items.Add('(my own prompt)')
+    foreach ($k in (Get-Prompts).Keys) { [void]$presetBox.Items.Add($k) }
+    $i = $presetBox.Items.IndexOf($select)
+    $presetBox.SelectedIndex = $(if ($i -ge 0) { $i } else { 0 })
+}
+$script:fillingPrompt = $false
+$presetBox.add_SelectedIndexChanged({
+    if ($presetBox.SelectedIndex -le 0) { return }
+    $all = Get-Prompts
+    $script:fillingPrompt = $true
+    $briefBox.Text = $all[[string]$presetBox.SelectedItem]
+    $script:fillingPrompt = $false
+    $delPreset.Enabled = -not $builtInPrompts.Contains([string]$presetBox.SelectedItem)
+})
+$briefBox.add_TextChanged({
+    if ($script:fillingPrompt -or $presetBox.SelectedIndex -le 0) { return }
+    $all = Get-Prompts
+    if ($all[[string]$presetBox.SelectedItem] -ne $briefBox.Text) { $presetBox.SelectedIndex = 0 }
+})
+$savePreset.add_Click({
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $default = $(if ($presetBox.SelectedIndex -gt 0) { [string]$presetBox.SelectedItem } else { '' })
+    $n = [Microsoft.VisualBasic.Interaction]::InputBox('Name for this prompt:', 'Save prompt', $default)
+    if (-not $n.Trim()) { return }
+    $n = $n.Trim()
+    if ($builtInPrompts.Contains($n)) { $n = "$n (mine)" }
+    $mine = $prefs.PSObject.Properties['prompts']
+    if (-not $mine) { $prefs | Add-Member -NotePropertyName prompts -NotePropertyValue ([pscustomobject]@{}); $mine = $prefs.PSObject.Properties['prompts'] }
+    if ($mine.Value.PSObject.Properties[$n]) { $mine.Value.$n = $briefBox.Text } else { $mine.Value | Add-Member -NotePropertyName $n -NotePropertyValue $briefBox.Text }
+    Save-Prefs
+    Load-Prompts $n
+})
+$delPreset.add_Click({
+    $n = [string]$presetBox.SelectedItem
+    $mine = $prefs.PSObject.Properties['prompts']
+    if ($presetBox.SelectedIndex -le 0 -or -not $mine -or -not $mine.Value.PSObject.Properties[$n]) { return }
+    $mine.Value.PSObject.Properties.Remove($n)
+    Save-Prefs
+    Load-Prompts ''
+})
 
 $script:accounts = @()
 function Load-Accounts {
@@ -256,7 +350,7 @@ $acctBox.add_SelectedIndexChanged({
     if ($names -and $names.Value.PSObject.Properties[$a.Kind + '|' + $a.Home]) { $n = $names.Value.PSObject.Properties[$a.Kind + '|' + $a.Home].Value }
     if (-not $n) { $n = $a.Name }
     $nameBox.Text = $n
-    if ($a.Signed) { $status.Text = 'Opens a Windows Terminal tab where this AI starts in the folder above and joins Crosstalk as @' + $n + '.' }
+    if ($a.Signed) { $status.Text = 'Start opens a terminal tab, starts this AI in the folder above, sends the prompt for you and it gets to work as @' + $n + '.' }
     else { $status.Text = 'This account is not signed in yet. Click Sign in first (Claude: type /login; ChatGPT: follow the browser).' }
     $signin.Enabled = $true
 })
@@ -287,12 +381,16 @@ $open.add_Click({
     Set-Pref 'account' $key
     Set-Pref 'folder' $folderBox.Text
     Set-Pref 'mode' $modeBox.SelectedIndex
+    Set-Pref 'prompt' $briefBox.Text
+    Set-Pref 'preset' ([string]$presetBox.SelectedItem)
+    Set-Pref 'join' $joinBox.Checked
+    if (-not $joinBox.Checked -and -not $briefBox.Text.Trim()) { [System.Windows.Forms.MessageBox]::Show('Write a prompt, or tick "Join Crosstalk", so it has something to do.', 'Crosstalk Agents') | Out-Null; return }
     $names = $prefs.PSObject.Properties['names']
     if (-not $names) { $prefs | Add-Member -NotePropertyName names -NotePropertyValue ([pscustomobject]@{}); $names = $prefs.PSObject.Properties['names'] }
     if ($names.Value.PSObject.Properties[$key]) { $names.Value.$key = $name } else { $names.Value | Add-Member -NotePropertyName $key -NotePropertyValue $name }
     Save-Prefs
     Start-AgentTerminal $a $name $folderBox.Text $briefBox.Text.Trim() $joinBox.Checked (Get-Mode) $false
-    $status.Text = "Opened @$name in a terminal tab. It will show up in Crosstalk once it registers (a few seconds)."
+    $status.Text = "Started @$name in a terminal tab with your prompt. It shows up in Crosstalk once it registers (a few seconds). Press Start again with another account to add more."
 })
 
 $signin.add_Click({
@@ -303,6 +401,13 @@ $signin.add_Click({
 })
 
 $folderBox.Text = Get-Pref 'folder' 'E:\le jew game\thedescentgame'
-$modeBox.SelectedIndex = [int](Get-Pref 'mode' 0)
+$m = $prefs.PSObject.Properties['mode']
+$modeBox.SelectedIndex = $(if ($m) { [int]$m.Value } else { 1 })
+$j = $prefs.PSObject.Properties['join']
+if ($j) { $joinBox.Checked = [bool]$j.Value }
+$lastPreset = Get-Pref 'preset' 'Team worker (task board)'
+Load-Prompts $lastPreset
+$lp = $prefs.PSObject.Properties['prompt']
+if ($lp -and $presetBox.SelectedIndex -le 0) { $briefBox.Text = [string]$lp.Value }
 Load-Accounts
 [void]$form.ShowDialog()
