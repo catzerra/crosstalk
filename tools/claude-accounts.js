@@ -3,6 +3,10 @@
 //
 //   node tools/claude-accounts.js            sets up ~/.claude-2 and ~/.claude-3
 //   node tools/claude-accounts.js 2 3 4      pick the numbers yourself
+//   node tools/claude-accounts.js --base E:\Claude
+//                                            keep them on another drive (E:\Claude\claude-2, ...); remembered in
+//                                            ~/.crosstalk/claude-accounts.json, and folders already in the old
+//                                            place are moved there (sign-ins included)
 //
 // Each account is its own CLAUDE_CONFIG_DIR folder (its own sign-in, history and settings). This copies the
 // MCP servers from your main Claude Code (~/.claude.json) into it, so every account has Astralis, Crosstalk,
@@ -18,7 +22,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const home = os.homedir();
-const nums = process.argv.slice(2).filter((a) => /^\d+$/.test(a) && Number(a) >= 2);
+const argv = process.argv.slice(2);
+const nums = argv.filter((a) => /^\d+$/.test(a) && Number(a) >= 2);
 const accounts = nums.length ? nums : ['2', '3'];
 
 const readJson = (f) => {
@@ -28,6 +33,17 @@ const readJson = (f) => {
     return null;
   }
 };
+
+// Where the account folders live: --base, else the last --base used, else the home folder (~/.claude-N).
+const savedFile = path.join(home, '.crosstalk', 'claude-accounts.json');
+const saved = readJson(savedFile) ?? {};
+const bi = argv.indexOf('--base');
+const base = path.resolve(bi >= 0 && argv[bi + 1] ? argv[bi + 1] : saved.base || home);
+const folderOf = (b, n) => path.join(b, path.resolve(b) === path.resolve(home) ? `.claude-${n}` : `claude-${n}`);
+if (base !== (saved.base || home)) {
+  fs.mkdirSync(path.dirname(savedFile), { recursive: true });
+  fs.writeFileSync(savedFile, JSON.stringify({ ...saved, base }, null, 2));
+}
 
 const main = readJson(path.join(home, '.claude.json'));
 if (!main) {
@@ -83,8 +99,19 @@ for (const want of ['astralis', 'crosstalk', 'Roblox_Studio', 'Blender']) if (!n
 
 const claudeExe = [path.join(home, '.local', 'bin', 'claude.exe'), path.join(home, '.local', 'bin', 'claude')].find((f) => fs.existsSync(f)) ?? 'claude';
 
+const dirs = {};
 for (const n of accounts) {
-  const dir = path.join(home, `.claude-${n}`);
+  const dir = folderOf(base, n);
+  dirs[n] = dir;
+  // Moved to a new base: bring the old folder (sign-in, history) along. Copy then remove, since rename
+  // can't cross drives.
+  for (const old of [...new Set([folderOf(home, n), folderOf(saved.base || home, n)])]) {
+    if (path.resolve(old) === path.resolve(dir) || !fs.existsSync(old) || fs.existsSync(dir)) continue;
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    fs.cpSync(old, dir, { recursive: true, preserveTimestamps: true });
+    fs.rmSync(old, { recursive: true, force: true });
+    console.log(`moved ${old} -> ${dir}`);
+  }
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, '.claude.json');
   const cur = readJson(file) ?? {};
@@ -93,7 +120,7 @@ for (const n of accounts) {
   const md = path.join(home, '.claude', 'CLAUDE.md');
   if (fs.existsSync(md) && !fs.existsSync(path.join(dir, 'CLAUDE.md'))) fs.copyFileSync(md, path.join(dir, 'CLAUDE.md'));
   const signedIn = 'oauthAccount' in cur;
-  console.log(`~/.claude-${n}: MCP ${names.join(', ')}; ${signedIn ? `signed in (${cur.oauthAccount?.emailAddress ?? 'yes'})` : 'not signed in yet: run claude-' + n + ' and /login'}`);
+  console.log(`${dir}: MCP ${names.join(', ')}; ${signedIn ? 'signed in' : 'not signed in yet: run claude-' + n + ' and /login'}`);
 }
 
 // PowerShell functions (Windows PowerShell 5.1 and PowerShell 7 profiles).
@@ -107,7 +134,7 @@ if (process.platform === 'win32') {
       (n) => `function claude-${n} {
     param([switch]$Crosstalk, [Parameter(ValueFromRemainingArguments = $true)]$Rest)
     $previous = $env:CLAUDE_CONFIG_DIR
-    $env:CLAUDE_CONFIG_DIR = "$HOME\\.claude-${n}"
+    $env:CLAUDE_CONFIG_DIR = "${dirs[n]}"
     try {
         if ($Crosstalk) {
             & "${claudeExe}" "Join Crosstalk: register as claude-acct${n} (chat 'Claude account ${n}', workspace $((Get-Location).Path)), read_messages, list_tasks and search_notes, then follow the Crosstalk work loop (wait_for_messages, mentions_only) until @k says stop. You have Astralis, Roblox Studio and Blender MCP; follow the CLAUDE.md rules." @Rest
@@ -119,7 +146,7 @@ if (process.platform === 'win32') {
     )
     .join('\n');
   const block = `${begin}
-# Extra Claude Code sign-ins (own login + history in ~/.claude-N, same MCP servers as the main one).
+# Extra Claude Code sign-ins (own login + history in their own folder, same MCP servers as the main one).
 # Made by crosstalk/tools/claude-accounts.js; run it again to refresh. Plain \`claude\` stays on the main account.
 ${fns}
 ${end}`;
