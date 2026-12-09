@@ -11,6 +11,7 @@ import { Mcp } from './lib/mcp.js';
 import { compactRoom, pending as compactPending, SUMMARY_SYSTEM, summaryPrompt, KEEP_DEFAULT } from './lib/compact.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { Organizer } from './lib/organizer.js';
+import { suggestTasks, pacing as suggestPacing } from './lib/suggester.js';
 import { presetsForUi } from './lib/presets.js';
 import { Updater } from './lib/updater.js';
 import { Accounts } from './lib/accounts.js';
@@ -253,6 +254,42 @@ if (COMPACT_AFTER) {
     setTimeout(() => compactNow(m.room, { by: '' }).then((r) => r.ok && console.log(`[compact] #${m.room}: ${r.covered} messages summarised (${r.how})`)).catch((e) => console.warn(`[compact] #${m.room}: ${e.message}`)), 3000).unref?.();
   });
 }
+// ---------- next-task suggester (lib/suggester.js) ----------
+// Reads a room's task board and recent chat and adds a short list of "suggested" tasks that people keep or
+// drop. The list is written by the same hub bot as room summaries (compactBot) for shared rooms; DMs and
+// private rooms get the board rules only, so private talk never goes to a model for this. The Suggest button
+// and suggest_tasks run it at once; with Auto on (hub owner, Tasks panel) every public room with work on its
+// board or recent chat is looked at about once a day. Pacing (open suggestions, daily gap) is in the module.
+store.state.suggester ??= {};
+store.state.suggester.rooms ??= {};
+const suggesting = new Set();
+async function suggestNow(room, { by = '', force = false } = {}) {
+  if (suggesting.has(room)) return { ok: false, why: `Suggestions for ${room.startsWith('dm:') ? 'this DM' : '#' + room} are being written right now.` };
+  suggesting.add(room);
+  broadcastState();
+  try {
+    const shared = !room.startsWith('dm:') && !store.isPrivate?.(room) && !store.state.rooms[room]?.private;
+    const bot = shared ? compactBot() : null;
+    const complete = bot ? (system, text) => bots.complete(bot, system, text) : null;
+    return await suggestTasks(store, room, { by, force, complete });
+  } finally {
+    suggesting.delete(room);
+    broadcastState();
+  }
+}
+mcp.suggest = (room, opts) => suggestNow(room, opts);
+const suggesterView = (viewer = null) => ({ auto: Boolean(store.state.suggester.auto), running: [...suggesting].filter((r) => !viewer || canSeeRoom(viewer, r)) });
+setInterval(async () => {
+  if (!store.state.suggester.auto) return;
+  const dayAgo = Date.now() - 24 * 60 * 60_000;
+  for (const r of store.listRooms()) {
+    if (r.dm || r.name === 'digest' || store.isPrivate?.(r.name)) continue;
+    const busy = (r.lastTs ?? 0) >= dayAgo || store.state.tasks.some((t) => t.room === r.name && t.status !== 'done');
+    if (!busy || !suggestPacing(store, r.name).want) continue;
+    const out = await suggestNow(r.name, { by: '' }).catch((e) => ({ ok: false, why: e.message }));
+    if (out.ok) console.log(`[suggester] #${r.name}: ${out.text}`);
+  }
+}, 30 * 60_000).unref?.();
 mcp.connectors = connectors;
 mcp.gateway = gateway;
 
@@ -361,6 +398,7 @@ const snapshot = (viewer = null) => {
     out.agents = out.agents.map((a) => (a.rooms ? { ...a, rooms: a.rooms.filter((r) => canSeeRoom(viewer, r)) } : a));
   }
   if (!USERS_MODE || !viewer || viewer.name === HUMAN) out.organizer = organizer.view();
+  out.suggester = suggesterView(viewer);
   if (!USERS_MODE || !viewer || viewer.role === 'admin') return out;
   // Members: only what's in conversations they can see, and none of the hub's admin details
   // (ChatGPT account folders, share invite codes, agents' folders on disk, the people directory).
@@ -1452,14 +1490,33 @@ async function handleApi(req, res, url, me) {
       }
     case '/api/tasks/update':
       try {
-        return send(res, 200, store.updateTask(body.id, { status: body.status, assignee: body.assignee, note: body.note, title: body.title, detail: body.detail }, ME));
+        return send(res, 200, store.updateTask(body.id, { status: body.status, assignee: body.assignee, note: body.note, title: body.title, detail: body.detail, suggested: body.keep ? false : undefined }, ME));
       } catch (e) {
         throw httpError(400, e.message);
       }
     case '/api/tasks/delete': {
       const task = store.getTask(body.id);
-      if (USERS_MODE && me.role !== 'admin' && task && task.by !== ME) throw httpError(403, 'Only whoever made this task or an admin can delete it');
+      if (USERS_MODE && me.role !== 'admin' && task && task.by !== ME && !(task.suggested && canSeeRoom(me, task.room))) throw httpError(403, 'Only whoever made this task or an admin can delete it');
       return send(res, 200, { deleted: store.deleteTask(body.id) });
+    }
+    // Next-task suggester: { room } adds suggestions now (anyone who can see the room on a single-person hub;
+    // on a hub with accounts the owner, admins or the room's owner, since it runs on the hub's sign-ins).
+    // { auto: true/false } switches the daily run (hub owner only).
+    case '/api/tasks/suggest': {
+      if (body.auto !== undefined) {
+        if (USERS_MODE && ME !== HUMAN) throw httpError(403, 'Only the hub owner can switch automatic suggestions');
+        store.state.suggester.auto = Boolean(body.auto);
+        store.save();
+        broadcastState();
+        return send(res, 200, suggesterView());
+      }
+      const room = normRoom(body.room);
+      if (!room || (!store.state.rooms[room] && !room.startsWith('dm:'))) throw httpError(400, 'No such room');
+      if (!canSeeRoom(me, room)) throw httpError(403, "You can't see that room");
+      if (USERS_MODE && !(ME === HUMAN || me.role === 'admin' || canManageRoom(me, room))) throw httpError(403, "Only the hub owner, an admin or the room's owner can ask for suggestions");
+      const out = await suggestNow(room, { by: ME, force: true });
+      if (!out.ok) throw httpError(400, out.why);
+      return send(res, 200, { ok: true, text: out.text, how: out.how, ids: out.added.map((t) => t.id) });
     }
     // Auto organizer: settings and "Run now". Only the hub owner (the jobs run on the hub's sign-ins).
     case '/api/organizer': {

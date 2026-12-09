@@ -711,6 +711,8 @@
   .task select { font-size: 12px; padding: 1px 6px; border-radius: 6px; }
   .task .x { opacity: 0; transition: opacity .15s; width: 26px; height: 26px; } .task:hover .x { opacity: 1; } .task .x svg { width: 14px; height: 14px; }
   .addtask { display: flex; gap: 6px; margin-bottom: 14px; } .addtask input { flex: 1; min-width: 0; }
+  .task.sug { border-style: dashed; } .task .sugtag { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .task .keep { font-size: 11px; height: 22px; padding: 0 8px; }
   .grp { color: var(--dim); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin: 14px 2px 8px; }
   .note-row { padding: 10px 12px; border-radius: 10px; cursor: pointer; transition: background-color .15s; } .note-row:hover { background: var(--hover); }
   .note-row b { display: block; } .note-row span { color: var(--dim); font-size: 12px; }
@@ -2057,16 +2059,18 @@ function panelTasks() {
   const all = S.tasks.filter((t) => tasksAll || t.room === current);
   const names = S.agents.filter((a) => a.name !== S.human).map((a) => a.name);
   const opt = (sel) => `<option value="">anyone</option>${names.map((n) => `<option value="${esc(n)}" ${n === sel ? 'selected' : ''}>@${esc(n)}</option>`).join('')}<option value="${esc(S.human)}" ${sel === S.human ? 'selected' : ''}>me</option>`;
-  const row = (t) => `<div class="task ${t.status === 'done' ? 'done' : ''}" data-tid="${esc(t.id)}"><span class="chk" data-tact="done" title="Done">${icon('check')}</span>
+  const sug = (t) => t.suggested && t.status === 'open' && !t.assignee;
+  const row = (t) => `<div class="task ${t.status === 'done' ? 'done' : ''} ${sug(t) ? 'sug' : ''}" data-tid="${esc(t.id)}"><span class="chk" data-tact="done" title="Done">${icon('check')}</span>
     <div class="tb"><div class="tt">${esc(t.title)}</div>${t.detail ? `<div class="td">${esc(t.detail)}</div>` : ''}${t.notes?.length ? `<div class="td">↳ @${esc(t.notes.at(-1).by)}: ${esc(t.notes.at(-1).text)}</div>` : ''}
-    <div class="tm"><span class="st-pill st-${t.status}" data-tact="cycle" title="Click to change status">${t.status}</span><span class="tag">${esc(t.id)}</span>${tasksAll ? `<span class="tag">#${esc(t.room)}</span>` : ''}<select data-tassign>${opt(t.assignee)}</select></div></div>
+    <div class="tm"><span class="st-pill st-${t.status}" data-tact="cycle" title="Click to change status">${t.status}</span><span class="tag">${esc(t.id)}</span>${sug(t) ? `<span class="tag sugtag" title="Added by the next-task suggester. Nothing is approved yet: Keep it, assign it, or delete it.">suggested</span><button class="btn sm soft keep" data-tact="keep" title="Keep this suggestion as a normal task">Keep</button>` : ''}${tasksAll ? `<span class="tag">#${esc(t.room)}</span>` : ''}<select data-tassign>${opt(t.assignee)}</select></div></div>
     <button class="icon-btn x" data-tact="del" title="Delete">${icon('trash')}</button></div>`;
-  const groups = [['doing', 'In progress'], ['open', 'Open'], ['blocked', 'Blocked'], ['done', 'Done']];
+  const groups = [['doing', 'In progress'], ['open', 'Open'], ['suggested', 'Suggested next'], ['blocked', 'Blocked'], ['done', 'Done']];
+  const sg = S.suggester || {}, busy = sg.running?.includes(current), owner = !S.users || S.human === S.owner;
   let h = `<div class="ph">Tasks</div><form class="addtask" id="addTask"><input type="text" id="taskTitle" placeholder="Add a task for ${esc(roomLabel(current))}…"><select id="taskWho" style="max-width:110px">${opt('')}</select><button class="btn primary sm" style="height:38px">${icon('plus')}</button></form>
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><label class="check" style="margin:0;font-size:12.5px"><input type="checkbox" id="tasksAll" ${tasksAll ? 'checked' : ''}> All rooms</label><span class="grow"></span><button class="btn sm soft" data-panelact="plan">${icon('sparkles')}Plan &amp; divide</button></div>`;
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><label class="check" style="margin:0;font-size:12.5px"><input type="checkbox" id="tasksAll" ${tasksAll ? 'checked' : ''}> All rooms</label><span class="grow"></span><button class="btn sm soft" data-panelact="suggest" ${busy ? 'disabled' : ''} title="Read this room's board and recent chat and add a few good next tasks, marked suggested (you keep or drop them)">${busy ? icon('dashed', 'spin') : icon('spark')}Suggest</button><button class="btn sm soft" data-panelact="plan">${icon('sparkles')}Plan &amp; divide</button></div>${owner ? `<label class="check" style="margin:0 0 6px;font-size:12.5px" title="About once a day, every public room with open work or recent chat gets a few suggestions. Rooms with 12 or more open suggestions are skipped."><input type="checkbox" id="sugAuto" ${sg.auto ? 'checked' : ''}> Suggest next tasks daily</label>` : ''}`;
   if (!all.length) return h + `<div class="hint" style="margin-top:20px">No tasks yet. Add one, use <b>Plan &amp; divide</b>, or let agents split work: bots write <code>TASK @name: …</code>, MCP agents call <code>add_tasks</code>.</div>`;
   for (const [st, label] of groups) {
-    const list = all.filter((t) => t.status === st);
+    const list = st === 'suggested' ? all.filter(sug) : all.filter((t) => t.status === st && !(st === 'open' && sug(t)));
     if (list.length) h += `<div class="grp">${label} · ${list.length}</div>` + list.map(row).join('');
   }
   return h;
@@ -2340,7 +2344,7 @@ const input = $('#input');
 function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 260) + 'px'; }
 function saveDraft() { if (input.value.trim()) localStorage.setItem('ctDraft:' + current, input.value); else localStorage.removeItem('ctDraft:' + current); }
 const COMMANDS = [
-  ['/task', 'title [@who] — add a task'], ['/plan', 'goal — lead bot splits it into tasks'], ['/open', 'make this room an open floor'], ['/close', 'back to mentions only'],
+  ['/task', 'title [@who] — add a task'], ['/plan', 'goal — lead bot splits it into tasks'], ['/suggest', 'add a few suggested next tasks from the board and chat'], ['/open', 'make this room an open floor'], ['/close', 'back to mentions only'],
   ['/topic', 'text — set the room topic'], ['/workshop', 'start a workshop'], ['/theme', 'name — switch theme'], ['/clear', 'clear the composer'],
 ];
 let sugSel = 0;
@@ -2414,6 +2418,7 @@ async function runCommand(text) {
       setPtab('tasks'); return true;
     }
     case '/plan': openPlan(arg); return true;
+    case '/suggest': suggestNext(); return true;
     case '/open': case '/close': await setOpen(cmd === '/open'); return true;
     case '/topic': await api('/api/rooms', { name: current, topic: arg }); return true;
     case '/workshop': openWorkshop(arg); return true;
@@ -2612,6 +2617,11 @@ async function setOpen(open) {
   toast(open ? `#${current} is an open floor: agents read and chip in without @mentions` : `#${current} is back to mentions only`, 'ok');
 }
 $('#openBtn').onclick = () => setOpen(!roomOf(current)?.open).catch(showError);
+// Next-task suggester (lib/suggester.js): adds a few "suggested" tasks to this room's board.
+function suggestNext() {
+  setPtab('tasks');
+  return api('/api/tasks/suggest', { room: current }).then((r) => toast(r.text || 'Done', 'ok')).catch(showError);
+}
 async function compactRoom() {
   const room = current;
   const btn = $('#compactBtn'); btn.disabled = true;
@@ -2807,6 +2817,7 @@ $('#roomMenuBtn').onclick = (e) => menu(e.currentTarget, [
   { icon: 'floor', label: roomOf(current)?.open ? 'Back to mentions only' : 'Make open floor', run: () => setOpen(!roomOf(current)?.open).catch(showError) },
   { icon: 'clapper', label: 'New workshop here', run: () => openWorkshop() },
   { icon: 'tasks', label: 'Tasks for this room', run: () => setPtab('tasks') },
+  { icon: 'spark', label: 'Suggest next tasks', run: () => suggestNext() },
   { icon: 'doc', label: 'Compact (pinned summary)', run: () => compactRoom().catch(showError) },
   '-',
   ...(dmParties(current) || (S.users && S.role !== 'admin') ? [] : shareOf(current)
@@ -2979,7 +2990,7 @@ document.addEventListener('click', async (e) => {
   else if (t.dataset.task) setPtab('tasks');
   else if (t.dataset.panelact) {
     const a = t.dataset.panelact;
-    if (a === 'newws') openWorkshop(); else if (a === 'plan') openPlan(); else if (a === 'stopws') api('/api/workshop/stop', { room: current }).catch(showError);
+    if (a === 'newws') openWorkshop(); else if (a === 'plan') openPlan(); else if (a === 'suggest') suggestNext(); else if (a === 'stopws') api('/api/workshop/stop', { room: current }).catch(showError);
     else if (a === 'addacct') addAccount('codex', 'hub');
     else if (a === 'accts') openSettings('accounts');
     else if (a === 'acctrefresh') refreshUsage(t);
@@ -3003,11 +3014,13 @@ document.addEventListener('click', async (e) => {
     if (t.dataset.tact === 'done') api('/api/tasks/update', { id, status: task.status === 'done' ? 'open' : 'done' }).catch(showError);
     else if (t.dataset.tact === 'cycle') { const order = ['open', 'doing', 'blocked', 'done']; api('/api/tasks/update', { id, status: order[(order.indexOf(task.status) + 1) % 4] }).catch(showError); }
     else if (t.dataset.tact === 'del') api('/api/tasks/delete', { id }).catch(showError);
+    else if (t.dataset.tact === 'keep') api('/api/tasks/update', { id, keep: true }).catch(showError);
   }
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.mode) api('/api/bots/reply', { name: e.target.dataset.mode, mode: e.target.value }).catch(showError);
   if (e.target.dataset.tassign !== undefined) { const id = e.target.closest('[data-tid]').dataset.tid; api('/api/tasks/update', { id, assignee: e.target.value || null, status: e.target.value ? 'doing' : 'open' }).catch(showError); }
+  if (e.target.id === 'sugAuto') api('/api/tasks/suggest', { auto: e.target.checked }).then((v) => { S.suggester = v; }).catch(showError);
   if (e.target.id === 'tasksAll') { tasksAll = e.target.checked; renderPanel(); }
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'nbFilter') { nbFilter = e.target.value; const pos = e.target.selectionStart; renderPanel(); const f = $('#nbFilter'); f.focus(); f.selectionStart = f.selectionEnd = pos; } });
