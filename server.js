@@ -14,6 +14,7 @@ import { Organizer } from './lib/organizer.js';
 import { presetsForUi } from './lib/presets.js';
 import { Updater } from './lib/updater.js';
 import { Accounts } from './lib/accounts.js';
+import { UsageProbe } from './lib/usageprobe.js';
 import { Connectors } from './lib/connectors.js';
 import { Gateway } from './lib/gateway.js';
 import { publish, publishConfig, initKey } from './lib/publish.js';
@@ -444,6 +445,10 @@ store.on('usage', broadcastState);
 store.on('profiles', broadcastState);
 updater.on('state', broadcastState);
 accounts.on('change', broadcastState);
+// The accounts' 5h/week usage bars stay current between bot calls (lib/usageprobe.js; CROSSTALK_USAGE_REFRESH_MIN,
+// 0 = off). Only when the hub has a Claude Code bot of its own, so it never runs a CLI the hub doesn't use.
+const usageProbe = new UsageProbe(accounts, { claudeExe: async () => [...bots.bots.values()].find((b) => b.provider === 'claude-code' && !b.owner && b.exe)?.exe ?? null });
+usageProbe.start();
 sync.on('change', broadcastState);
 sync.start();
 // Auto organizer (lib/organizer.js): files rooms into channels, turns chats into tasks and notes, posts a
@@ -1992,6 +1997,9 @@ async function handleAdmin(req, res, url, me) {
       const a = tryOr400(() => accounts.add({ label: body.label, home: body.home, existing: Boolean(body.existing), provider: body.provider === 'claude' ? 'claude' : 'codex' }));
       return send(res, 200, { ok: true, id: a.id, signedIn: accounts.signedIn(a) });
     }
+    // Settings / side panel "Refresh usage": check every hub account's usage now.
+    case 'accounts/refresh':
+      return send(res, 200, { ok: true, ...(await usageProbe.refresh({ force: true })) });
     case 'accounts/update':
       if (!accounts.get(String(body.id ?? '')) || accounts.get(String(body.id)).owner) throw httpError(404, 'No such account');
       accounts.update(String(body.id ?? ''), { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit });

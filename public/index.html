@@ -1842,7 +1842,8 @@ const acctWindows = (a) => (a.usage?.windows || []).filter((w) => w.used != null
 function accountLine(a) {
   if (isLimited(a)) { const [at, left] = a.coolUntil ? resetParts(a.coolUntil) : []; return `${left ? `Back in ${left} · ${at}` : 'Back soon'} · ${a.limitWindow ? a.limitWindow + ' ' : ''}limit hit${a.limitedAt ? ' ' + hhmm(a.limitedAt) : ''}`; }
   const t = a.today, tok = (t.input || 0) + (t.output || 0), w = acctWindows(a);
-  return `${w.length ? w.map((x) => `${x.key} ${Math.round(x.used)}%`).join(' · ') + ' · ' : ''}${t.calls} call${t.calls === 1 ? '' : 's'}${tok ? ' · ' + fmtN(tok) + ' tokens' : ''}${t.limits ? ` · hit limit ${t.limits}×` : ''} today`;
+  const read = w.length && a.usage?.at ? ago(a.usage.at) : '';
+  return `${w.length ? w.map((x) => `${x.key} ${Math.round(x.used)}%`).join(' · ') + (read ? ` (${read === 'now' ? 'just now' : read + ' ago'})` : '') + ' · ' : ''}${t.calls} call${t.calls === 1 ? '' : 's'}${tok ? ' · ' + fmtN(tok) + ' tokens' : ''}${t.limits ? ` · hit limit ${t.limits}×` : ''} today`;
 }
 function accountTitle(a) {
   const w = acctWindows(a);
@@ -1898,11 +1899,19 @@ function accountsSummary() {
     const ready = list.filter((a) => a.state === 'ready' || (a.state === 'limited' && !isLimited(a))).length, hit = list.filter(isLimited).length;
     h += `<div class="sec" style="margin-top:4px">${PROV_NAME[p]} accounts <span class="n">${ready} of ${list.length} ready${hit ? ` · <b style="color:var(--bad)">${hit} at limit</b>` : ''} · ${S.accounts.strategy === 'fill' ? 'fill in order' : 'balanced'}</span></div>${limitNote(list, PROV_NAME[p])}${accountCards(list, max)}`;
   }
-  return h ? h + `<div style="display:flex;gap:8px;margin:10px 0 16px"><button class="btn sm" data-panelact="accts">${icon('sliders')}Manage accounts</button></div>` : '';
+  return h ? h + `<div style="display:flex;gap:8px;margin:10px 0 16px"><button class="btn sm" data-panelact="accts">${icon('sliders')}Manage accounts</button><button class="btn sm soft" data-panelact="acctrefresh" title="Check every account's 5h / week usage now (it also updates by itself every 15 minutes)">${icon('refresh')}Refresh usage</button></div>` : '';
 }
 const PROV_NAME = { codex: 'ChatGPT', claude: 'Claude' };
 const hubAcct = (id) => [...(S.accounts?.codex || []), ...(S.accounts?.claude || [])].find((x) => x.id === id);
 const myAcct = (id) => [...(S.mysignins?.codex || []), ...(S.mysignins?.claude || [])].find((x) => x.id === id);
+// "Refresh usage": the hub checks each account's plan usage now (a tiny Claude Code call per Claude account).
+async function refreshUsage(btn) {
+  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+  try {
+    const r = await api('/api/admin/accounts/refresh', {});
+    toast(r.checked ? `Usage updated for ${r.checked} account${r.checked === 1 ? '' : 's'}${r.failed ? ` (${r.failed} could not be read)` : ''}` : r.failed ? `Could not read the usage (${r.failed} failed)` : 'Usage is up to date', r.failed && !r.checked ? 'bad' : 'ok');
+  } catch (e) { showError(e); } finally { if (btn) { btn.disabled = false; btn.classList.remove('busy'); } }
+}
 async function acctPill(act, id, btn) {
   const a = hubAcct(id) || myAcct(id), mine = !hubAcct(id);
   if (btn) btn.disabled = true;
@@ -2973,6 +2982,7 @@ document.addEventListener('click', async (e) => {
     if (a === 'newws') openWorkshop(); else if (a === 'plan') openPlan(); else if (a === 'stopws') api('/api/workshop/stop', { room: current }).catch(showError);
     else if (a === 'addacct') addAccount('codex', 'hub');
     else if (a === 'accts') openSettings('accounts');
+    else if (a === 'acctrefresh') refreshUsage(t);
     else if (/^ws(pause|resume|skip|finish)$/.test(a)) api('/api/workshop/control', { room: current, action: a.slice(2) }).catch(showError);
   } else if (t.dataset.act) {
     const id = Number(t.closest('[data-id]').dataset.id);
