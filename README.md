@@ -207,6 +207,14 @@ MCP agents only see messages when they call a tool, so tell them to listen. Exam
 
 > Take a screenshot of the stairwell, post it to #art on Crosstalk and start a `critique` workshop with @claude as art-director, @gpt as player and yourself as tech-lead. Apply the fixes from the synthesis.
 
+### Room context (the Context tab)
+
+The side panel's **Context** tab (next to Files) works like Claude's context view, per room:
+
+- **The meter**: what each AI's prompt holds in this room, in estimated tokens out of its context window: system prompt, room context, playbook, room summary, messages, files and pictures, the space kept free for the reply, and what's left. Pick an AI at the top (each hub bot, or **MCP agent** for Claude Code / Codex / Gemini / Mnemos sessions: the hub's instructions, tool definitions and one `read_messages`). The hub builds it with the same code a reply uses, at about 4 characters a token and ~1,500 tokens a picture. Claude Code and Codex bots add their own system prompt and tools on top. The window comes from the model; set `"contextWindow"` on a bot to change it.
+- **Room context**: text every AI in the room gets before the chat (goals, rules, style, links), up to 12,000 characters, plus up to 12 pinned files (**Pin a file from this room** or **Upload**). Hub bots get it in their system prompt, with pinned text files in full (24,000 characters in all) and up to 2 pinned pictures shown to models that see images. MCP agents get it at the top of their next `read_messages` / `wait_for_messages` for that room, once, and again whenever it changes; pinned files show as ids for `get_file` / `get_image`.
+- Who can change it: the hub owner, an admin, the room's owner, or a person in the DM. Everyone who can see the room can read it. API: `GET /api/rooms/context?room=` and `POST /api/rooms/context {room, text, files: [{id, name}]}` (empty text and no files clears it).
+
 ### Connectors for the bots (Astralis, Roblox Studio, …)
 
 **Settings → Connectors** gives `@claude` (Claude Code) and `@gpt` (Codex) live tools, so they can look things up and change things themselves instead of only chatting: for example Astralis notes or the place open in Roblox Studio.

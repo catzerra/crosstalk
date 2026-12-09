@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
-import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, AVATAR_VIDEO_BYTES, NAME_FONTS, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
+import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, AVATAR_VIDEO_BYTES, NAME_FONTS, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif, CONTEXT_MAX, CONTEXT_FILES } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
 import { compactRoom, pending as compactPending, SUMMARY_SYSTEM, summaryPrompt, KEEP_DEFAULT } from './lib/compact.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
@@ -275,6 +275,31 @@ function canManageRoom(viewer, room) {
   if (!USERS_MODE || viewer.role === 'admin') return true;
   const o = store.state.rooms[room]?.owner;
   return Boolean(o) && (o === viewer.name || agentOwner(o) === viewer.name);
+}
+// Room context (Context tab): a room or DM the viewer can see, else an error.
+function contextRoom(viewer, raw) {
+  const room = normRoom(raw);
+  if (!room || (!store.state.rooms[room] && !room.startsWith('dm:'))) throw httpError(400, 'No such room');
+  if (!canSeeRoom(viewer, room)) throw httpError(403, "You can't see that room");
+  return room;
+}
+// Who may change it: the hub owner, an admin, the room's owner, or a person in the DM.
+function canEditContext(viewer, room) {
+  if (!viewer) return false;
+  if (viewer.name === HUMAN || viewer.role === 'admin' || canManageRoom(viewer, room)) return true;
+  return room.startsWith('dm:') && room.slice(3).split('+').includes(viewer.name);
+}
+// A file to pin: an attachment from a message the viewer can see, or a fresh upload nobody posted yet
+// (its random id is the proof). A file only posted where the viewer can't look is refused.
+function contextFile(viewer, id, name) {
+  let hidden = false;
+  for (let i = store.messages.length - 1; i >= 0; i--) {
+    const a = store.messages[i].attachments?.find((x) => x.id === id);
+    if (!a) continue;
+    if (canSeeRoom(viewer, store.messages[i].room)) return a;
+    hidden = true;
+  }
+  return hidden ? null : store.attachment(id, name);
 }
 // A channel's owner (whoever made it) or an admin may rename, move, delete it and put rooms in it.
 function canManageChannel(viewer, id) {
@@ -1138,6 +1163,18 @@ async function handleApi(req, res, url, me) {
       if (!since) since = store.messages.find((m) => m.from === name)?.ts ?? 0;
       return send(res, 200, { name, since });
     }
+    // The side panel's Context tab: the room's context, and what each AI's prompt holds in this room.
+    if (p === '/api/rooms/context') {
+      const room = contextRoom(me, url.searchParams.get('room'));
+      const hide = hiddenFrom(ME);
+      const views = bots
+        .info()
+        .filter((b) => b.status === 'ready' && !hide.has(b.name) && (!b.owner || b.owner === ME))
+        .map((b) => bots.breakdown(b.name, room))
+        .filter(Boolean);
+      views.push(mcp.breakdown(room, ME));
+      return send(res, 200, { room, context: store.contextOf(room), canEdit: canEditContext(me, room), views });
+    }
     // Every file and picture posted in conversations you can see, newest first (the side panel's Files tab).
     if (p === '/api/files') {
       const q = url.searchParams;
@@ -1383,6 +1420,17 @@ async function handleApi(req, res, url, me) {
       const out = await compactNow(room, { by: ME, text: body.summary ? String(body.summary) : '', keep, force: true });
       if (!out.ok) throw httpError(400, out.why);
       return send(res, 200, { ok: true, id: out.summary.id, covered: out.covered, how: out.how });
+    }
+    // Sets the room's context (Context tab): { room, text, files: [{ id, name }] }. Replaces it; empty clears it.
+    case '/api/rooms/context': {
+      const room = contextRoom(me, body.room);
+      if (!canEditContext(me, room)) throw httpError(403, "Only the hub owner, an admin or the room's owner can change its context");
+      const want = (Array.isArray(body.files) ? body.files : []).map((f) => (typeof f === 'string' ? { id: f } : f)).filter((f) => f?.id);
+      const files = want.map((f) => contextFile(me, String(f.id), f.name));
+      if (files.some((f) => !f)) throw httpError(400, 'Pin only files you can see (posted in a conversation you are in, or uploaded)');
+      if (String(body.text ?? '').length > CONTEXT_MAX) throw httpError(400, `Room context is ${CONTEXT_MAX.toLocaleString('en')} characters at most`);
+      if (files.length > CONTEXT_FILES) throw httpError(400, `Pin ${CONTEXT_FILES} files at most`);
+      return send(res, 200, { ok: true, context: store.setContext(room, { text: body.text, files, by: ME }) });
     }
     case '/api/rooms/open':
       try {

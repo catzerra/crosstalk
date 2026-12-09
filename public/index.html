@@ -456,6 +456,31 @@
   .fchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   .fchips button { height: 28px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
   .fchips button.on { background: var(--accent-soft, color-mix(in srgb, var(--accent) 18%, transparent)); color: var(--text); border-color: var(--accent-line); }
+  /* Context tab: one colour per part of an AI's prompt (fixed per part, checked for colour-blind separation). */
+  .ctxv { --c-system: #338ced; --c-tools: #e76624; --c-context: #00a888; --c-playbook: #d28e05; --c-summary: #e24d8b; --c-messages: #0aac23; --c-files: #9887ef; --c-images: #eb6263; --c-track: color-mix(in srgb, var(--text) 9%, transparent); }
+  [data-mode=light] .ctxv { --c-system: #257de0; --c-tools: #f47230; --c-context: #00b894; --c-playbook: #f2a600; --c-summary: #ee7fac; --c-messages: #008a17; --c-files: #6a4ce2; --c-images: #ec4647; }
+  .ctxhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 2px 0 10px; }
+  .ctxhead b { font-size: 1.7em; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ctxbar { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; background: var(--c-track); margin-bottom: 12px; }
+  .ctxbar i { display: block; height: 100%; min-width: 3px; }
+  .ctxbar i:hover { filter: brightness(1.15); }
+  .ctxv .rsv { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--dim) 60%, transparent) 0 2px, transparent 2px 6px); }
+  .ctxleg { display: grid; grid-template-columns: 12px 1fr auto auto; gap: 6px 10px; align-items: center; font-size: 13px; margin-bottom: 8px; }
+  .ctxleg .sw { width: 11px; height: 11px; border-radius: 3px; }
+  .ctxleg .sw.free { background: var(--c-track); box-shadow: inset 0 0 0 1px var(--line); }
+  .ctxleg .n { font-variant-numeric: tabular-nums; text-align: right; }
+  .ctxleg .pc { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; min-width: 3.6em; }
+  .ctxed textarea { width: 100%; min-height: 150px; resize: vertical; font: inherit; font-size: 13.5px; line-height: 1.45; }
+  .ctxpins { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+  .ctxpin { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; font-size: 13px; }
+  .ctxpin > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctxpin img { width: 30px; height: 30px; object-fit: cover; border-radius: 5px; }
+  .ctxpin button { border: 0; background: transparent; color: var(--dim); cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+  .ctxpin button:hover { color: var(--text); background: var(--c-track); }
+  .ctxacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .ctxpick { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 6px; margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .ctxpick .ctxpin { cursor: pointer; }
+  .ctxpick .ctxpin:hover { background: var(--c-track); }
   .fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin-bottom: 14px; }
   .fgrid .fcell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .fgrid .pic { display: block; }
@@ -847,6 +872,7 @@
         <div class="item" data-ptab="users"><span class="ic" data-i="user"></span><span class="lbl">Users</span><span class="count" id="usCount"></span></div>
         <div class="item" data-ptab="tasks"><span class="ic" data-i="tasks"></span><span class="lbl">Tasks</span><span class="count" id="tkCount"></span></div>
         <div class="item" data-ptab="files"><span class="ic" data-i="image"></span><span class="lbl">Files</span><span class="count" id="flCount"></span></div>
+        <div class="item" data-ptab="context"><span class="ic" data-i="doc"></span><span class="lbl">Context</span><span class="count" id="cxCount"></span></div>
         <div class="item" data-ptab="workshop"><span class="ic" data-i="clapper"></span><span class="lbl">Workshop</span><span class="count" id="wsCount"></span></div>
       </div>
     </div>
@@ -905,6 +931,7 @@
       <button class="ptab" data-ptab="users">Users</button>
       <button class="ptab" data-ptab="playbook">Playbook</button>
       <button class="ptab" data-ptab="files">Files</button>
+      <button class="ptab" data-ptab="context">Context</button>
       </div>
       <button class="icon-btn" id="panelClose" title="Close panel" data-i="x"></button>
     </div>
@@ -1084,7 +1111,7 @@ document.getElementById('splash')?.addEventListener('click', () => { if (perform
 let pageStamp = '', reloadHinted = false; // version|username the page was loaded with
 let current = decodeURIComponent(location.hash.slice(1)) || localStorage.ctRoom || 'general';
 const QS = new URLSearchParams(location.search);
-let ptab = (['workshop', 'tasks', 'agents', 'users', 'playbook', 'files'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
+let ptab = (['workshop', 'tasks', 'agents', 'users', 'playbook', 'files', 'context'].includes(QS.get('panel')) && QS.get('panel')) || localStorage.ctPtab || 'workshop';
 const cache = new Map(), more = new Map(), unread = new Map(), typing = new Map();
 // People typing in rooms you can see: "name\nroom" → when the last ping came (dropped after 7 s without one).
 // typingRoom/typingAt: where you last told the hub you are typing, and when.
@@ -1714,7 +1741,7 @@ function renderPanel() {
   const on = $('.ptab.on'), row = on?.parentElement; // keep the open tab in view when the tabs scroll
   if (row && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = on.offsetLeft - 8;
   const body = $('#pbody');
-  const html = ptab === 'tasks' ? panelTasks() : ptab === 'agents' ? panelAgents() : ptab === 'users' ? panelUsers() : ptab === 'playbook' ? panelPlaybook() : ptab === 'files' ? panelFiles() : panelWorkshop();
+  const html = ptab === 'tasks' ? panelTasks() : ptab === 'agents' ? panelAgents() : ptab === 'users' ? panelUsers() : ptab === 'playbook' ? panelPlaybook() : ptab === 'files' ? panelFiles() : ptab === 'context' ? panelContext() : panelWorkshop();
   if (body._tab !== ptab) { body._tab = ptab; body._html = null; }
   setHtml(body, html);
 }
@@ -2176,6 +2203,128 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#flHere')) { files.here = !files.here; localStorage.ctFilesHere = files.here ? '1' : '0'; files.list = null; renderPanel(); }
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'flFilter') { files.q = e.target.value; loadFiles(250); } });
+
+// ---------- Context tab: what each AI's prompt holds in this room, and the room's own context ----------
+// The meter is built by the hub from the same parts a reply uses (GET /api/rooms/context); estimates are
+// ~4 characters a token and ~1,500 tokens a picture. The editor saves the room context (POST the same path).
+const CTX_MAX = 12000, CTX_FILES = 12;
+const ctxv = { room: null, data: null, loading: false, at: 0, sig: '', t: 0, view: localStorage.ctCtxView || '', draft: '', files: [], dirty: false, picking: false, pick: null, saving: false };
+function ctxSig() { const r = roomOf(current); return [current, r?.lastId || 0, r?.context?.ts || 0, r?.summary?.id || 0, (S.notes || []).length].join('|'); }
+function loadCtx(force) {
+  const sig = ctxSig();
+  if (!force && (ctxv.loading || ctxv.sig === sig)) return;
+  if (!force && ctxv.room === current && Date.now() - ctxv.at < 2500) { clearTimeout(ctxv.t); ctxv.t = setTimeout(() => { if (ptab === 'context') loadCtx(); }, 2600); return; }
+  const room = current;
+  ctxv.loading = true; ctxv.sig = sig; ctxv.at = Date.now();
+  api('/api/rooms/context?room=' + encodeURIComponent(room)).then((d) => {
+    if (room !== current) return;
+    const fresh = ctxv.room !== room;
+    ctxv.data = d; ctxv.room = room;
+    if (fresh || !ctxv.dirty) { ctxv.draft = d.context?.text || ''; ctxv.files = (d.context?.files || []).slice(); ctxv.dirty = false; }
+  }).catch(showError).finally(() => { ctxv.loading = false; if (ptab === 'context') renderPanel(); });
+}
+const ctxPct = (n, w) => { const x = (n / w) * 100; return x > 0 && x < 0.1 ? '<0.1%' : x.toFixed(x < 10 ? 1 : 0) + '%'; };
+const ctxTok = (s) => Math.ceil(String(s || '').length / 4);
+function ctxCountText() { return `${ctxv.draft.length.toLocaleString()} / ${CTX_MAX.toLocaleString()} characters · ~${fmtN(ctxTok(ctxv.draft))} tokens${ctxv.dirty ? ' · not saved' : ''}`; }
+function ctxPinHtml(f, act) {
+  const thumb = isPic(f) ? `<img src="${fileUrl(f.id)}" alt="" loading="lazy">` : icon(fileIcon(f));
+  return `<div class="ctxpin" ${act}>${thumb}<span title="${esc(f.name)}">${esc(f.name)}</span><span class="hint" style="margin:0;flex:none">${sizeTxt(f.size || 0)}</span>`;
+}
+function panelContext() {
+  if (ctxv.room !== current && !ctxv.loading) { ctxv.data = null; ctxv.picking = false; ctxv.pick = null; }
+  loadCtx();
+  const body = $('#pbody');
+  // Typing in the editor: don't redraw under the caret (state updates arrive with every message).
+  if (body._tab === 'context' && ctxv.data && document.activeElement?.id === 'ctxText') return body._html;
+  const head = '<div class="ph">Context</div>';
+  const d = ctxv.data;
+  if (!d || ctxv.room !== current) return head + '<div class="hint">Loading…</div>';
+  const views = d.views || [];
+  const v = views.find((x) => x.name === ctxv.view) || views[0];
+  let meter = '';
+  if (v) {
+    const shown = v.parts.filter((p) => p.tokens > 0);
+    const used = shown.reduce((n, p) => n + p.tokens, 0);
+    const w = Math.max(v.window, used + (v.reply || 0));
+    const free = Math.max(0, v.window - used - (v.reply || 0));
+    const seg = (n) => `width:${((n / w) * 100).toFixed(3)}%`;
+    const chips = views.map((x) => `<button type="button" data-ctxview="${esc(x.name)}" class="${x === v ? 'on' : ''}" title="${esc(x.model || '')}">${esc(x.label)}</button>`).join('');
+    const bar = shown.map((p) => `<i style="${seg(p.tokens)};background:var(--c-${p.key})" title="${esc(p.label)}: ~${fmtN(p.tokens)} tokens (${ctxPct(p.tokens, v.window)})"></i>`).join('')
+      + (v.reply ? `<i class="rsv" style="${seg(v.reply)}" title="Kept free for the reply: ${fmtN(v.reply)} tokens"></i>` : '');
+    const row = (sw, label, n) => `<span class="sw ${sw.startsWith('var') ? '' : sw}" style="${sw.startsWith('var') ? 'background:' + sw : ''}"></span><span>${esc(label)}</span><span class="n">${fmtN(n)}</span><span class="pc">${ctxPct(n, v.window)}</span>`;
+    const legend = shown.map((p) => row(`var(--c-${p.key})`, p.label, p.tokens)).join('') + (v.reply ? row('rsv', 'Kept free for the reply', v.reply) : '') + row('free', 'Free space', free);
+    meter = `<div class="fchips">${chips}</div>
+      <div class="ctxhead"><b>~${fmtN(used)}</b><span class="hint" style="margin:0">of ${fmtN(v.window)} tokens · ${ctxPct(used, v.window)} used · ${esc(v.model || '')}${v.messages ? ` · ${v.messages} message${v.messages === 1 ? '' : 's'}` : ''}</span></div>
+      <div class="ctxbar" role="img" aria-label="${esc(shown.map((p) => `${p.label} ${fmtN(p.tokens)} tokens`).join(', '))}">${bar}</div>
+      <div class="ctxleg">${legend}</div>
+      ${(v.notes || []).map((n) => `<div class="hint">${esc(n)}</div>`).join('')}`;
+  }
+  const ed = d.canEdit;
+  const by = d.context ? `<div class="hint">Set by @${esc(d.context.by || '?')} · ${agoLong(d.context.ts)}</div>` : '';
+  const pins = ctxv.files.map((f, i) => ctxPinHtml(f, '') + (ed ? `<button type="button" data-ctxunpin="${i}" title="Remove from the context">${icon('x')}</button>` : '') + '</div>').join('');
+  let picker = '';
+  if (ctxv.picking) {
+    const have = new Set(ctxv.files.map((f) => f.id));
+    const list = (ctxv.pick || []).filter((f) => !have.has(f.id));
+    picker = `<div class="ctxpick">${ctxv.pick === null ? '<div class="hint">Loading…</div>' : list.length ? list.map((f) => ctxPinHtml(f, `data-ctxadd="${esc(f.id)}" title="Pin to the room context"`) + icon('plus') + '</div>').join('') : '<div class="hint">No files posted in this room yet. Upload one instead.</div>'}</div>`;
+  }
+  const editor = `<div class="ctxed" style="margin-top:22px">
+      <div class="ph" style="font-size:1.2em;margin-bottom:6px">Room context</div>
+      <div class="hint" style="margin:0 0 10px">Goals, rules, style, links: every AI in ${esc(roomLabel(current))} gets this before the chat (agents once, and again when it changes). Pinned text files are read in full; pinned pictures go to models that see images.</div>
+      <textarea id="ctxText" rows="8" maxlength="${CTX_MAX}" placeholder="${ed ? 'e.g. We are building The Descent floor 42. Keep the art dark and grimy; never change live scripts without asking @k; post renders as two views.' : 'No room context yet.'}" ${ed ? '' : 'readonly'}>${esc(ctxv.draft)}</textarea>
+      <div class="hint" id="ctxCount">${ctxCountText()}</div>${by}
+      ${pins ? `<div class="ctxpins">${pins}</div>` : ''}
+      ${ed ? `<div class="ctxacts">
+        <button type="button" class="btn sm" id="ctxPick" ${ctxv.files.length >= CTX_FILES ? 'disabled' : ''}>${icon('clip')} ${ctxv.picking ? 'Close' : 'Pin a file from this room'}</button>
+        <button type="button" class="btn sm" id="ctxUpload" ${ctxv.files.length >= CTX_FILES ? 'disabled' : ''}>${icon('plus')} Upload</button>
+        <span style="flex:1"></span>
+        <button type="button" class="btn sm primary" id="ctxSave" ${ctxv.dirty && !ctxv.saving ? '' : 'disabled'}>${ctxv.saving ? 'Saving…' : 'Save'}</button>
+      </div>${picker}` : '<div class="hint">Only the hub owner, an admin or the room\'s owner can change it.</div>'}
+    </div>`;
+  return head + `<div class="ctxv">${meter}</div>` + editor;
+}
+function ctxChanged() { ctxv.dirty = true; renderPanel(); }
+async function ctxSave() {
+  ctxv.saving = true; renderPanel();
+  try {
+    await api('/api/rooms/context', { room: current, text: ctxv.draft, files: ctxv.files.map((f) => ({ id: f.id, name: f.name })) });
+    ctxv.dirty = false; ctxv.picking = false;
+    toast(ctxv.draft || ctxv.files.length ? 'Room context saved: the AIs here get it from now on' : 'Room context cleared', 'ok');
+    loadCtx(true);
+  } catch (e) { showError(e); } finally { ctxv.saving = false; renderPanel(); }
+}
+function ctxUpload() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+  inp.onchange = async () => {
+    for (const file of [...inp.files].slice(0, CTX_FILES - ctxv.files.length)) {
+      const item = { name: file.name };
+      uploadPending(item, file, () => {});
+      try { await item.p; ctxv.files.push({ id: item.id, name: file.name, mime: item.mime || file.type, size: file.size }); ctxChanged(); } catch (e) { showError(e); }
+    }
+  };
+  inp.click();
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-ctxview],[data-ctxunpin],[data-ctxadd],#ctxPick,#ctxUpload,#ctxSave');
+  if (!t || !t.closest('#pbody')) return;
+  if (t.dataset.ctxview) { ctxv.view = t.dataset.ctxview; localStorage.ctCtxView = ctxv.view; renderPanel(); }
+  else if (t.dataset.ctxunpin) { ctxv.files.splice(Number(t.dataset.ctxunpin), 1); ctxChanged(); }
+  else if (t.dataset.ctxadd) { const f = (ctxv.pick || []).find((x) => x.id === t.dataset.ctxadd); if (f && ctxv.files.length < CTX_FILES) { ctxv.files.push({ id: f.id, name: f.name, mime: f.mime, size: f.size }); ctxChanged(); } }
+  else if (t.id === 'ctxPick') {
+    ctxv.picking = !ctxv.picking; renderPanel();
+    if (ctxv.picking) { ctxv.pick = null; api('/api/files?limit=100&room=' + encodeURIComponent(current)).then((r) => { ctxv.pick = Array.isArray(r) ? r : r.files || []; }).catch((err) => { ctxv.pick = []; showError(err); }).finally(() => { if (ptab === 'context') renderPanel(); }); }
+  }
+  else if (t.id === 'ctxUpload') ctxUpload();
+  else if (t.id === 'ctxSave') ctxSave();
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'ctxText') return;
+  ctxv.draft = e.target.value; ctxv.dirty = true;
+  $('#ctxCount').textContent = ctxCountText();
+  $('#ctxSave').disabled = false;
+});
+// Leaving the editor: redraw once, so anything that arrived while typing shows up.
+document.addEventListener('focusout', (e) => { if (e.target.id === 'ctxText' && ptab === 'context') setTimeout(renderPanel, 0); });
 
 // ---------- composer ----------
 const input = $('#input');
