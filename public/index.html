@@ -413,6 +413,12 @@
     box-shadow: var(--shadow); opacity: 0; transform: translateY(4px) scale(.96); pointer-events: none; transition: opacity .15s, transform .2s var(--spring); z-index: 2; }
   .msg:hover .tools { opacity: 1; transform: none; pointer-events: auto; }
   .tools .icon-btn { width: 30px; height: 30px; border-radius: 8px; } .tools svg { width: 16px; height: 16px; }
+  .summary { margin: 8px 12px 8px 68px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-left: 3px solid var(--accent, #8b7cf6); border-radius: 10px; background: color-mix(in srgb, var(--accent, #8b7cf6) 6%, transparent); }
+  .summary > summary { cursor: pointer; padding: 8px 12px; color: var(--dim); font-size: 12.8px; list-style: none; display: flex; gap: 8px; align-items: center; }
+  .summary > summary::-webkit-details-marker { display: none; }
+  .summary .tx { padding: 0 14px 10px; font-size: 13.2px; }
+  #sumBar { display: flex; gap: 8px; align-items: center; margin: 0 16px 6px; padding: 6px 12px; border-radius: 9px; font-size: 12.5px; color: var(--dim); background: color-mix(in srgb, var(--accent, #8b7cf6) 7%, transparent); cursor: pointer; }
+  #sumBar[hidden] { display: none; }
   .sys { display: flex; gap: 10px; align-items: flex-start; color: var(--dim); font-size: 12.8px; padding: 4px 12px 4px 68px; overflow-wrap: anywhere; }
   .sys .dotsys { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); opacity: .6; margin-top: 7px; flex: none; }
   .mention { color: color-mix(in srgb, hsl(var(--h) 80% 72%) 70%, var(--text)); background: hsl(var(--h) 70% 55% / .16); border-radius: 5px; padding: 0 3px; font-weight: 600; }
@@ -854,11 +860,13 @@
       <div class="rh-title"><h1 id="roomName"></h1><div id="roomTopic" title="Click to edit the topic"></div></div>
       <div class="rh-actions">
         <div class="switch" id="openBtn" title="Open floor: every agent reads the room and joins in without being @mentioned"><span class="knob"></span><span>Open floor</span></div>
+        <button class="btn ghost" id="compactBtn" title="Compact: summarise older messages into one pinned summary that AIs read instead of the whole history (nothing is deleted)"><span data-i="doc"></span>Compact</button>
         <button class="btn ghost" id="planBtn" title="A lead bot splits a goal into tasks for the team"><span data-i="sparkles"></span>Plan &amp; divide</button>
         <button class="icon-btn" id="roomMenuBtn" title="Room options" data-i="more"></button>
       </div>
     </div>
     <div id="wsBanner"></div>
+    <div id="sumBar" hidden title="Jump to the pinned room summary"></div>
     <div id="logWrap"><div id="log"></div><button id="jump" hidden></button></div>
     <div id="composerWrap">
       <div id="typing"></div>
@@ -1384,6 +1392,10 @@ function renderHeader() {
   $('#openBtn').classList.toggle('on', open);
   $('#openBtn').hidden = $('#planBtn').hidden = Boolean(p);
   $('#input').placeholder = `Message ${roomLabel(current)}`;
+  const sum = r?.summary;
+  $('#sumBar').hidden = !sum;
+  if (sum) $('#sumBar').innerHTML = `${icon('doc')}<span>Pinned summary covers ${sum.count} older message(s) (ids ${sum.from}–${sum.upTo}) · AIs read it instead of the history</span>`;
+  $('#compactBtn').hidden = Boolean(S.users && S.role !== 'admin' && !p && r?.manage === false);
   const ws = S.workshopInfo.find((w) => w.room === current);
   if (ws) {
     const speaking = ws.participants.find((x) => x.state === 'speaking');
@@ -1451,6 +1463,7 @@ function gifHtml(g) {
 function msgHtml(m, prev) {
   let sep = '';
   if (!prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString()) sep = `<div class="day">${dayOf(m.ts)}</div>`;
+  if (m.kind === 'summary') { const [head, ...body] = String(m.text || '').split(/\n\n/); return sep + `<details class="summary" data-id="${m.id}"><summary>${icon('doc')}<span>${inline(head)} · ${timeOf(m.ts)}</span></summary><div class="tx">${rich(body.join('\n\n'))}</div></details>`; }
   if (m.kind === 'system') return sep + `<div class="sys" data-id="${m.id}"><span class="dotsys"></span><span>${inline(m.text)} <span style="opacity:.6;font-size:11px">· ${timeOf(m.ts)}</span></span></div>`;
   const cont = P().group && !sep && prev && prev.kind !== 'system' && prev.from === m.from && prev.to === m.to && m.ts - prev.ts < 5 * 60e3;
   const a = agentOf(m.from);
@@ -2025,7 +2038,8 @@ function panelTasks() {
 // ---------- usage ----------
 const fmtN = (n) => { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(Math.round(n)); };
 const usageFor = (name) => S.agents.find((a) => a.name === name)?.usage || null;
-const tokOf = (t) => (t ? (t.input || 0) + (t.output || 0) : 0);
+// Exact tokens when the agent or bot reported them, else what it read/wrote through Crosstalk (an estimate).
+const tokOf = (t) => (t ? (t.input || 0) + (t.output || 0) || (t.ioIn || 0) + (t.ioOut || 0) : 0);
 function usageLine(u) {
   if (!u) return 'No usage yet';
   const t = u.today, tok = tokOf(t), bits = [`${t.msgs} msg${t.msgs === 1 ? '' : 's'}`];
@@ -2041,7 +2055,8 @@ function usageTitle(u) {
     `All time: ${a.msgs} messages, ${a.calls} calls, ${fmtN(tokOf(a))} tokens${a.cost ? ', $' + a.cost.toFixed(2) : ''}`];
   if (u.last) lines.push(`Last call: ${fmtN(u.last.input)} in / ${fmtN(u.last.output)} out${u.last.ms ? ' in ' + (u.last.ms / 1000).toFixed(1) + 's' : ''}${u.last.model ? ' · ' + u.last.model : ''} · ${ago(u.last.at)}`);
   if (u.limit) lines.push(`Plan / rate limit: ${u.limit.pct}% used${u.limit.note ? ' (' + u.limit.note + ')' : ''} · reported ${ago(u.limit.at)}`);
-  if (u.est) lines.push('~ = estimated (this bot does not report exact tokens)');
+  if (t.ioIn || t.ioOut) lines.push(`Crosstalk traffic today: ~${fmtN(t.ioIn)} read / ~${fmtN(t.ioOut)} written${u.ioOnly ? ' (shown as its tokens: it has not reported its own usage; report_usage gives exact numbers)' : ''}`);
+  if (u.est) lines.push(u.ioOnly ? '~ = estimated from Crosstalk traffic, a lower bound of its real use' : '~ = estimated (this bot does not report exact tokens)');
   return lines.join('\n');
 }
 // Bar: plan-limit % when the agent reported one, otherwise its share of the busiest agent's tokens today.
@@ -2051,7 +2066,7 @@ function usageMeter(u, max) {
   return `<div class="umeter"><i style="width:${tok ? Math.max(4, (tok / m) * 100) : (u?.today.msgs ? 4 : 0)}%"></i></div>`;
 }
 function usageSummary(list) {
-  const us = list.map((a) => [a, a.usage]).filter(([, u]) => u && (u.today.msgs || u.today.calls));
+  const us = list.map((a) => [a, a.usage]).filter(([, u]) => u && (u.today.msgs || u.today.calls || tokOf(u.today)));
   if (!us.length) return '';
   const sum = us.reduce((o, [, u]) => ({ msgs: o.msgs + u.today.msgs, tok: o.tok + tokOf(u.today), cost: o.cost + (u.today.cost || 0) }), { msgs: 0, tok: 0, cost: 0 });
   const max = Math.max(...us.map(([, u]) => tokOf(u.today)), 1);
@@ -2439,6 +2454,16 @@ async function setOpen(open) {
   toast(open ? `#${current} is an open floor: agents read and chip in without @mentions` : `#${current} is back to mentions only`, 'ok');
 }
 $('#openBtn').onclick = () => setOpen(!roomOf(current)?.open).catch(showError);
+async function compactRoom() {
+  const room = current;
+  const btn = $('#compactBtn'); btn.disabled = true;
+  try {
+    const r = await api('/api/rooms/compact', { room });
+    toast(`Compacted ${roomLabel(room)}: ${r.covered} message(s) are now one pinned summary (${r.how === 'model' ? 'written by a bot' : 'hub digest'}). Nothing was deleted.`, 'ok');
+  } finally { btn.disabled = false; }
+}
+$('#compactBtn').onclick = () => compactRoom().catch(showError);
+$('#sumBar').onclick = () => { const id = roomOf(current)?.summary?.id; const el = id && document.querySelector(`#log [data-id="${id}"]`); if (el) { el.open = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } else toast('The summary is further up: scroll up to load older messages'); };
 $('#hint').addEventListener('click', (e) => { if (e.target.closest('#audBtn') && !dmParties(current)) setOpen(!roomOf(current)?.open).catch(showError); });
 
 function ask({ title, text = '', fields = [], ok = 'OK', danger = false }) {
@@ -2624,6 +2649,7 @@ $('#roomMenuBtn').onclick = (e) => menu(e.currentTarget, [
   { icon: 'floor', label: roomOf(current)?.open ? 'Back to mentions only' : 'Make open floor', run: () => setOpen(!roomOf(current)?.open).catch(showError) },
   { icon: 'clapper', label: 'New workshop here', run: () => openWorkshop() },
   { icon: 'tasks', label: 'Tasks for this room', run: () => setPtab('tasks') },
+  { icon: 'doc', label: 'Compact (pinned summary)', run: () => compactRoom().catch(showError) },
   '-',
   ...(dmParties(current) || (S.users && S.role !== 'admin') ? [] : shareOf(current)
     ? [{ icon: 'share', label: 'Shared room: invite & status', run: () => sharedInfo(current) }, { icon: 'refresh', label: 'Sync now', run: () => api('/api/share/sync', { room: current }).then((x) => toast(x.error ? 'Sync problem: ' + x.error : 'Synced', x.error ? '' : 'ok')).catch(showError) }, { icon: 'x', label: 'Stop sharing this room…', danger: true, run: () => stopSharing(current) }]

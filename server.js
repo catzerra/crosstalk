@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { loadEnv } from './lib/env.js';
 import { Store, cleanName, normRoom, MAX_IMAGE_BYTES, PROFILE_IMAGES, PROFILE_MEDIA_BYTES, AVATAR_VIDEO_BYTES, NAME_FONTS, PROFILE_SLOT_EXTS, MAX_FILE_BYTES, isTextFile, sniffImage, cleanGif } from './lib/store.js';
 import { Mcp } from './lib/mcp.js';
+import { compactRoom, pending as compactPending, SUMMARY_SYSTEM, summaryPrompt, KEEP_DEFAULT } from './lib/compact.js';
 import { Bots, SYSTEM_NAME } from './lib/bots.js';
 import { Organizer } from './lib/organizer.js';
 import { presetsForUi } from './lib/presets.js';
@@ -213,6 +214,44 @@ const mcp = new Mcp(store, {
 });
 const gateway = new Gateway(connectors, pkg.version);
 mcp.hiddenFor = hiddenFrom;
+
+// ---------- compaction (lib/compact.js) ----------
+// A room's older messages become one pinned summary. The summary is written by a hub bot (config "compactBot":
+// a bot name, or false for the free digest only; default: the first ready Claude hub bot, at low effort) for
+// shared rooms; DMs and private rooms get the digest, so nobody's private talk goes to a model for this.
+// Rooms past config "compactAfter" unsummarised messages (default 200; 0 = off) are compacted automatically.
+const COMPACT_AFTER = config.compactAfter === 0 ? 0 : Number(config.compactAfter) || 200;
+function compactBot() {
+  if (config.compactBot === false) return null;
+  const all = bots.info().filter((b) => b.status === 'ready' && !b.owner);
+  if (config.compactBot) return all.find((b) => b.name === cleanName(config.compactBot))?.name ?? null;
+  return all.find((b) => b.provider === 'anthropic' || b.provider === 'claude-code')?.name ?? null;
+}
+const compacting = new Set();
+async function compactNow(room, { by = '', text = '', keep = KEEP_DEFAULT, force = false } = {}) {
+  if (compacting.has(room)) return { ok: false, why: `${room.startsWith('dm:') ? 'This DM' : '#' + room} is being compacted right now.` };
+  compacting.add(room);
+  try {
+    const shared = !room.startsWith('dm:') && !store.state.rooms[room]?.private;
+    const bot = shared ? compactBot() : null;
+    const summarize = bot ? (r, msgs, prev) => bots.complete(bot, SUMMARY_SYSTEM, summaryPrompt(r, msgs, prev)) : null;
+    return await compactRoom(store, room, { by, text, keep, force, summarize });
+  } finally {
+    compacting.delete(room);
+  }
+}
+mcp.compact = (room, opts) => compactNow(room, opts);
+if (COMPACT_AFTER) {
+  const seen = new Map(); // room -> messages since the last check
+  store.on('message', (m) => {
+    if (m.kind !== 'chat' && m.kind !== 'notice') return;
+    const n = (seen.get(m.room) ?? 0) + 1;
+    seen.set(m.room, n % 20);
+    if (n % 20) return; // check every 20 messages
+    if (compactPending(store, m.room, KEEP_DEFAULT).msgs.length < COMPACT_AFTER) return;
+    setTimeout(() => compactNow(m.room, { by: '' }).then((r) => r.ok && console.log(`[compact] #${m.room}: ${r.covered} messages summarised (${r.how})`)).catch((e) => console.warn(`[compact] #${m.room}: ${e.message}`)), 3000).unref?.();
+  });
+}
 mcp.connectors = connectors;
 mcp.gateway = gateway;
 
@@ -1331,6 +1370,19 @@ async function handleApi(req, res, url, me) {
           throw httpError(400, 'Unknown channel action');
       }
       return send(res, 200, { ok: true, channels: store.listChannels() });
+    }
+    // Compact a room or DM: older messages → one pinned summary (nothing deleted). Owner/admins, the room's
+    // owner, or a person in the DM.
+    case '/api/rooms/compact': {
+      const room = normRoom(body.room);
+      if (!room || (!store.state.rooms[room] && !room.startsWith('dm:'))) throw httpError(400, 'No such room');
+      if (!canSeeRoom(me, room)) throw httpError(403, "You can't see that room");
+      const dm = room.startsWith('dm:') ? room.slice(3).split('+') : null;
+      if (!(ME === HUMAN || me.role === 'admin' || canManageRoom(me, room) || dm?.includes(ME))) throw httpError(403, "Only the hub owner, an admin or the room's owner can compact it");
+      const keep = Math.min(200, Math.max(0, Number(body.keep ?? KEEP_DEFAULT) || 0));
+      const out = await compactNow(room, { by: ME, text: body.summary ? String(body.summary) : '', keep, force: true });
+      if (!out.ok) throw httpError(400, out.why);
+      return send(res, 200, { ok: true, id: out.summary.id, covered: out.covered, how: out.how });
     }
     case '/api/rooms/open':
       try {
