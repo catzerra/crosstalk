@@ -123,6 +123,15 @@ for (const n of accounts) {
   console.log(`${dir}: MCP ${names.join(', ')}; ${signedIn ? 'signed in' : 'not signed in yet: run claude-' + n + ' and /login'}`);
 }
 
+// The main sign-in (~/.claude) only has some servers at user scope; the agent launcher passes the rest
+// (Blender, Roblox Studio) with --mcp-config so it doesn't touch the main config the desktop app also uses.
+{
+  const extra = Object.fromEntries(Object.entries(servers).filter(([k]) => !(k in (main.mcpServers ?? {}))));
+  const f = path.join(home, '.crosstalk', 'claude-main-mcp.json');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ mcpServers: extra }, null, 2));
+}
+
 // PowerShell functions (Windows PowerShell 5.1 and PowerShell 7 profiles).
 if (process.platform === 'win32') {
   const docs = path.join(home, 'Documents');
