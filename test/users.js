@@ -472,6 +472,22 @@ try {
   assert.equal((await owner.req('/api/admin/users')).data.users.some((u) => u.username === 'dan'), true);
   ok('unused retired names can be taken again; ones with history stay retired');
 
+  // The owner skips the rules when renaming: capitals and punctuation are kept as the shown name (the
+  // @handle is the plain form), and reserved names are fine. Others still get the normal rules.
+  assert.equal((await owner.req('/api/admin/users/rename', { username: 'dan', to: 'Dan, The Man.' })).status, 200);
+  assert.equal((await owner.req('/api/admin/users')).data.users.some((u) => u.username === 'dantheman'), true);
+  assert.equal((await owner.req('/api/state')).data.profiles?.dantheman?.display, 'Dan, The Man.');
+  assert.equal((await owner.req('/api/admin/users/rename', { username: 'dantheman', to: 'Everyone' })).status, 200); // reserved for others
+  assert.equal((await bob.req('/api/admin/users/rename', { username: 'everyone', to: 'system' })).status, 400); // admins: reserved stays reserved
+  assert.equal((await owner.req('/api/admin/users/rename', { username: 'everyone', to: 'dan' })).status, 200);
+  assert.equal((await dan.req('/api/profile/username', { username: 'Admin' })).status, 400); // members too
+  const ownerRename = await owner.req('/api/profile/username', { username: '@OWNER, !' }); // same @owner handle: no restart
+  assert.equal(ownerRename.status, 200);
+  assert.equal(ownerRename.data.username, 'owner');
+  assert.equal(ownerRename.data.display, 'OWNER, !');
+  assert.equal((await owner.req('/api/state')).data.profiles?.owner?.display, 'OWNER, !');
+  ok('the owner renames with no rules: capitals and punctuation shown as typed, reserved names allowed');
+
   // IP bans.
   const eve = new Client('198.51.100.7');
   const inv5 = (await owner.req('/api/admin/users/invite', { role: 'member' })).data.code;

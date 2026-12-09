@@ -381,7 +381,7 @@ document.addEventListener('click', async (e) => {
       UA = await api('/api/admin/users/access', { code: null }); toast('Access code off'); return renderUsers();
     }
     if (b.dataset.uren) {
-      const to = prompt(`New username for @${b.dataset.uren}${UA.isOwner ? ' (any name up to 40 characters)' : ' (3 to 30 characters)'}:`, b.dataset.uren);
+      const to = prompt(`New username for @${b.dataset.uren}${UA.isOwner ? ' (anything up to 40: capitals, . , spaces; shown exactly as typed, the @handle is its plain lowercase form)' : ' (3 to 30 characters)'}:`, b.dataset.uren);
       if (!to || to === b.dataset.uren) return;
       UA = await api('/api/admin/users/rename', { username: b.dataset.uren, to }); toast('Renamed'); return renderUsers();
     }

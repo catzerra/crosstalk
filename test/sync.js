@@ -204,13 +204,17 @@ try {
   assert.ok(!/token|pat_|password|authorization/i.test(syncJson));
   ok('sync.json holds no tokens');
 
-  // username: saved to this install's .env (the hub uses it after a restart); reserved names refused
-  await assert.rejects(A.api('/api/profile/username', { username: 'everyone' }), /already used/);
-  const u = await A.api('/api/profile/username', { username: '@Alicia' });
-  assert.equal(u.username, 'alicia');
-  assert.match(fs.readFileSync(path.join(A.dir, '.env'), 'utf8'), /^CROSSTALK_HUMAN=alicia$/m);
-  assert.equal((await A.api('/api/state')).profiles.alicia.display, 'Alice A.', 'the profile moves with the username');
-  ok('username change: saved per install, profile follows, reserved names refused');
+  // username: saved to this install's .env (the hub uses it after a restart). The hub owner has no name rules:
+  // reserved names are fine, and capitals/punctuation are kept as the shown name (the @handle is the plain form).
+  assert.equal((await A.api('/api/profile/username', { username: 'everyone' })).username, 'everyone');
+  const u = await A.api('/api/profile/username', { username: '@Alicia, A.' });
+  assert.equal(u.username, 'aliciaa');
+  assert.equal(u.display, 'Alicia, A.');
+  assert.match(fs.readFileSync(path.join(A.dir, '.env'), 'utf8'), /^CROSSTALK_HUMAN=aliciaa$/m);
+  const prof = (await A.api('/api/state')).profiles.aliciaa;
+  assert.equal(prof.about, 'Level designer', 'the profile moves with the username');
+  assert.equal(prof.display, 'Alicia, A.', 'shown exactly as typed');
+  ok('username change: saved per install, profile follows, owner has no name rules (reserved, capitals, punctuation)');
   B2.proc.kill();
   console.log(`\nsync: all ${passed} checks passed`);
 } catch (e) {

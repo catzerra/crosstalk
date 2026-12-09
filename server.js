@@ -617,8 +617,17 @@ function nameForGoogle(g) {
   throw new Error('Could not find a free username');
 }
 // Names people cannot take: bots, the hub, agents already here.
-function nameFree(n) {
+// A name exactly as typed (capitals, dots, commas, spaces kept), for the profile's display name: one line, no leading @.
+function shownName(raw) {
+  return String(raw ?? '').replace(/[\r\n\t]+/g, ' ').trim().replace(/^@+/, '').trim().slice(0, 40);
+}
+// The @handle for such a name: lowercase, with spaces, commas and other symbols dropped ("Mr. K," → mr.k).
+const handleOf = (typed) => cleanName(String(typed ?? '').replace(/[^A-Za-z0-9_.-]+/g, ''));
+
+// owner: the hub owner skips every rule here except "another account already has it" (two accounts can't share one @handle).
+function nameFree(n, { owner = false } = {}) {
   if (!n) return 'Pick a username';
+  if (owner) return n === HUMAN || users?.has(n) ? `@${n} is another person's account. Rename them first.` : '';
   if (new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', 'admin', ...bots.names()]).has(n)) return `@${n} is reserved`;
   if (n === HUMAN || users.has(n) || users.blocksName(n) || users.agentOwner(n)) return `@${n} is already taken`;
   if (store.agents.has(n) && store.agents.get(n).kind !== 'human') return `@${n} is already used by an agent here`;
@@ -1456,11 +1465,9 @@ async function handleApi(req, res, url, me) {
     }
     // Your @username on this hub. Saved as CROSSTALK_HUMAN in .env; the hub restarts to use it.
     case '/api/profile/username': {
-      let next = cleanName(body.username);
-      if (USERS_MODE) next = try400(() => Users.checkName(body.username, { owner: ME === HUMAN })); // owner: anything (1-40); others 3-30
-      else if (!next) throw httpError(400, 'A username needs 1 to 40 letters, digits, - _ or .'); // your own hub: any name, like a server's owner
       if (USERS_MODE && ME !== HUMAN) {
         // Another person on a shared hub: rename the account, no restart needed.
+        const next = try400(() => Users.checkName(body.username)); // 3-30 letters, digits, - _ or .
         if (next === ME) return send(res, 200, { username: ME, restart: false });
         const why = nameFree(next);
         if (why) throw httpError(400, why);
@@ -1474,23 +1481,37 @@ async function handleApi(req, res, url, me) {
         broadcastState();
         return send(res, 200, { username: next, restart: false, reload: true });
       }
-      if (next === HUMAN) return send(res, 200, { username: HUMAN, restart: false });
-      if (USERS_MODE && users.has(next)) throw httpError(400, `@${next} is already taken`);
-      const taken = new Set([SYSTEM_NAME, 'crosstalk', 'all', 'everyone', 'system', 'human', ...bots.names()]);
-      if (taken.has(next) || (store.agents.has(next) && store.agents.get(next).kind !== 'human')) throw httpError(400, `@${next} is already used by an agent or bot here`);
+      // The hub owner: no rules. What they type (capitals, dots, commas, spaces...) is their shown name; the
+      // @handle (login, mentions, DMs) is its plain lowercase form. Nothing usable in it: keep the handle.
+      const typed = shownName(body.username);
+      if (!typed) throw httpError(400, 'Type a name');
+      const next = handleOf(typed) || HUMAN;
+      const display = typed === next ? '' : typed;
+      // A rename waiting for a restart (own PC, no tray app) already moved the profile to that name.
+      const pending = cleanName(process.env.CROSSTALK_HUMAN) || HUMAN;
+      if (next === HUMAN && pending === HUMAN) {
+        store.setProfile(HUMAN, { display });
+        broadcastState();
+        return send(res, 200, { username: HUMAN, display, restart: false, reload: true });
+      }
+      const why = next === HUMAN ? '' : nameFree(next, { owner: true }); // back to the current name: always fine
+      if (why) throw httpError(400, why);
+      // The one check left: another install's handle in the shared people directory (it wouldn't list you under it anyway).
       await sync.dirCheckName(next).catch((e) => {
         throw httpError(400, e.message);
       });
+      if (store.agents.has(next) && store.agents.get(next).kind !== 'human') store.forgetAgent(next, { force: true }); // the owner takes the name over
       setEnvValue('CROSSTALK_HUMAN', next);
-      store.renameProfile(HUMAN, next);
+      store.renameProfile(pending, next);
+      store.setProfile(next, { display });
       if (USERS_MODE && users.has(HUMAN)) users.rename(HUMAN, next, { owner: true });
       userBots?.renameOwner(HUMAN, next);
       pcLink?.renameOwner(HUMAN);
       accounts.renameOwner(HUMAN, next);
-      if (store.agents.get(HUMAN)?.kind === 'human') store.forgetAgent(HUMAN, { force: true });
+      if (next !== HUMAN && store.agents.get(HUMAN)?.kind === 'human') store.forgetAgent(HUMAN, { force: true });
       // On a server the service manager starts the hub again; the tray app does it on a PC.
       const supervised = process.env.CROSSTALK_SUPERVISED === '1' || USERS_MODE;
-      send(res, 200, { username: next, restart: supervised });
+      send(res, 200, { username: next, display, restart: supervised });
       if (supervised) setTimeout(() => stopHub(RESTART_CODE), 300);
       return;
     }
@@ -1600,15 +1621,17 @@ async function handleAdminUsers(req, res, p, me) {
   switch (p) {
     case 'users/rename': {
       if (who === HUMAN) throw httpError(400, 'Change your own username in Settings → Profile');
-      let next;
-      try {
-        next = Users.checkName(body.to, { owner: isOwner }); // the owner may give any name; admins 3-30 characters
-      } catch (e) {
-        throw httpError(400, e.message);
-      }
+      // The owner: no rules. What they type is the shown name (capitals, punctuation...); the @handle is its
+      // plain form (nothing usable in it: the handle stays). Admins: 3-30 letters, digits, - _ or .
+      const typed = isOwner ? shownName(body.to) : '';
+      if (isOwner && !typed) throw httpError(400, 'Type a name');
+      const next = isOwner ? handleOf(typed) || who : try400(() => Users.checkName(body.to));
       if (next !== who) {
-        const why = nameFree(next);
+        const why = nameFree(next, { owner: isOwner });
         if (why) throw httpError(400, why);
+        // Kept even for the owner: an old name with private DMs would let this person read them.
+        if (isOwner && users.blocksName(next)) throw httpError(400, `@${next} was someone's name and still has their private DMs; giving it to @${who} would let them read those`);
+        if (isOwner && store.agents.has(next) && store.agents.get(next).kind !== 'human') store.forgetAgent(next, { force: true });
         try400(() => users.rename(who, next, { owner: isOwner }));
         userBots?.renameOwner(who, next);
         pcLink?.renameOwner(who);
@@ -1617,8 +1640,9 @@ async function handleAdminUsers(req, res, p, me) {
         store.touchAgent(next, { kind: 'human', description: 'A person on this hub' });
         store.forgetAgent(who, { force: true }); // no leftover card under the old name
         for (const c of clients) if (c.viewer?.name === who) c.end(); // their page reloads with the new name
-        broadcastState();
       }
+      if (typed && typed !== next) store.setProfile(next, { display: typed });
+      broadcastState();
       return send(res, 200, info());
     }
     case 'users/ban': {

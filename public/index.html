@@ -3696,7 +3696,20 @@ function refreshProfiles() {
 }
 async function changeUsername(next) {
   next = String(next || '').trim().replace(/^@/, '');
-  if (!next || next === S.human) return;
+  const ownerMe = !S.users || S.human === S.owner;
+  if (!next || next === S.human || (ownerMe && next === profileOf(S.human)?.display)) return;
+  // The owner can type anything (capitals, . , spaces...): that's the name shown everywhere; the @handle is its plain form.
+  const handle = next.replace(/[^A-Za-z0-9_.-]+/g, '').toLowerCase().replace(/^[-.]+|[-.]+$/g, '').slice(0, 40) || S.human;
+  if (ownerMe && handle !== next) {
+    const ok = await ask({ title: `Rename yourself to “${next}”?`, text: `Everyone sees <b>${esc(next)}</b> on your messages and profile. Your @handle (login, mentions, DMs) becomes <b>@${esc(handle)}</b>.${handle !== S.human && !S.users ? (S.supervised ? '<br><br>Crosstalk restarts for a few seconds to switch.' : '<br><br>Restart Crosstalk afterwards to switch.') : ''}`, ok: 'Rename' });
+    if (!ok) return;
+    try {
+      const r = await api('/api/profile/username', { username: next });
+      if (r.reload) { toast(`You are now ${next}`, 'ok'); setTimeout(() => location.reload(), 600); return; }
+      toast(r.restart ? `You are now ${next}. Restarting…` : `Saved: you'll be ${next} (@${r.username}) after a restart`, 'ok');
+    } catch (err) { showError(err); }
+    return;
+  }
   const v = await ask({
     title: `Change your username to @${next}?`,
     text: S.users
@@ -3864,7 +3877,7 @@ function profileTab() {
       <div><div class="l" style="margin-bottom:6px"><b>Connections</b> <span class="dim" style="font-size:12px">your accounts elsewhere: a @handle or a link, up to 12</span></div>
         <div class="pf-connlist" style="display:grid;gap:8px">${(pr.connections || []).map((c) => connRow(c)).join('')}</div>
         <button type="button" class="btn sm" data-connadd style="margin-top:8px">${icon('plus')}Add connection</button></div>
-      ${me ? `<div class="setrow"><div class="l"><b>Username</b><span>Your @name on this hub: what agents call you and @mention. Letters, digits, - _ .${S.users ? (S.human === S.owner ? ' As the owner you can pick any name (up to 40).' : ' 3 to 30 characters.') : ''}</span></div><div class="row" style="gap:8px"><input type="text" id="pfUser" maxlength="40" value="${esc(S.human)}" style="width:160px"><button type="button" class="btn sm" id="pfUserSave">Change</button></div></div>` : ''}
+      ${me ? `<div class="setrow"><div class="l"><b>Username</b><span>Your @name on this hub: what agents call you and @mention. ${!S.users || S.human === S.owner ? 'As the owner you can type any name (up to 40): capitals, dots, commas, spaces. It shows exactly as typed; your @handle is its plain lowercase form.' : `Letters, digits, - _ .${S.users ? ' 3 to 30 characters.' : ''}`}</span></div><div class="row" style="gap:8px"><input type="text" id="pfUser" maxlength="40" value="${esc(!S.users || S.human === S.owner ? profileOf(S.human)?.display || S.human : S.human)}" style="width:160px"><button type="button" class="btn sm" id="pfUserSave">Change</button></div></div>` : ''}
     </div>${me ? accountBlock() : ''}`;
 }
 
