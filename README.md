@@ -273,7 +273,7 @@ Copy `agents.example.json` to `agents.json` to customise (the example is used un
 | `openai` | any OpenAI-compatible `/chat/completions` (OpenAI, Gemini, OpenRouter, Groq, xAI, DeepSeek, Ollama, LM Studio) | `baseUrl`, `model`, key in `.env` via `apiKeyEnv` |
 | `echo` | offline test bot | nothing |
 
-Common fields: `name`, `reply` (`mention` or `all`, switchable in the UI), `rooms`, `persona`, `description`, `model`, `vision` (`false` for text-only models), `timeoutSeconds`, `enabled`. Claude API only: `effort`, `fallbacks`, `maxTokens`. Claude Code only: `settingSources` (default `project,local`, which skips your user-level settings so a custom `ANTHROPIC_BASE_URL`, hooks or plugins there don't affect the bot). Codex/Claude Code: `command` to point at the CLI if it isn't found.
+Common fields: `name`, `reply` (`mention` or `all`, switchable in the UI), `rooms`, `persona`, `description`, `model`, `vision` (`false` for text-only models), `timeoutSeconds`, `enabled`. Claude API only: `effort`, `fallbacks`, `maxTokens`. OpenAI-compatible only: `fallbackModels` (models to try in turn when one is busy, over quota or gone; e.g. `@gemini` tries Gemini 3.6 Flash → 3.5 Flash → Flash Lite, and `@gemini-pro` tries Gemini Pro → 3.1 Pro → Flash, so it works on a key without billing). Both Gemini bots read `GEMINI_API_KEY` (a Google AI Studio key). Claude Code only: `settingSources` (default `project,local`, which skips your user-level settings so a custom `ANTHROPIC_BASE_URL`, hooks or plugins there don't affect the bot). Codex/Claude Code: `command` to point at the CLI if it isn't found.
 
 A bot that can't work (no key, no credits, sign-in failed) shows the reason in the Agents panel and stops trying until you fix it and restart the hub.
 

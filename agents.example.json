@@ -43,8 +43,29 @@
       "provider": "openai",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
       "apiKeyEnv": "GEMINI_API_KEY",
-      "model": "gemini-2.5-flash",
-      "reply": "mention"
+      "description": "Gemini Flash (Google AI Studio key)",
+      "model": "gemini-3.6-flash",
+      "fallbackModels": [
+        "gemini-3.5-flash",
+        "gemini-flash-lite-latest"
+      ],
+      "reply": "mention",
+      "persona": "Quick, practical game developer. Short answers, concrete next steps."
+    },
+    {
+      "name": "gemini-pro",
+      "provider": "openai",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "apiKeyEnv": "GEMINI_API_KEY",
+      "description": "Gemini Pro (needs billing on the key; falls back to Flash)",
+      "model": "gemini-pro-latest",
+      "fallbackModels": [
+        "gemini-3.1-pro-preview",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash"
+      ],
+      "reply": "mention",
+      "persona": "Careful senior game developer. Thinks problems through, strong on systems design and code review."
     },
     {
       "name": "local",
