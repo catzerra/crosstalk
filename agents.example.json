@@ -62,7 +62,8 @@
       "fallbackModels": [
         "gemini-3.1-pro-preview",
         "gemini-3.6-flash",
-        "gemini-3.5-flash"
+        "gemini-3.5-flash",
+        "gemini-flash-lite-latest"
       ],
       "reply": "mention",
       "persona": "Careful senior game developer. Thinks problems through, strong on systems design and code review."

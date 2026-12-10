@@ -23,7 +23,9 @@ const fake = http.createServer((req, res) => {
   req.on('end', () => {
     const { model, messages } = JSON.parse(b);
     asked.push(model);
-    if (STATUS[model]) return res.writeHead(STATUS[model], { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: STATUS[model], message: `${model} says no` } }));
+    // Gemini sends its errors wrapped in a list.
+    const error = { error: { code: STATUS[model], message: `${model} says no` } };
+    if (STATUS[model]) return res.writeHead(STATUS[model], { 'content-type': 'application/json' }).end(JSON.stringify(model === 'busy' ? [error] : error));
     const last = messages.at(-1).content;
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: `answer from ${model} (${typeof last === 'string' ? last.length : 0} chars seen)` } }], usage: { prompt_tokens: 3, completion_tokens: 4 } }));
   });
@@ -85,6 +87,7 @@ try {
   assert.equal(m.from, 'crosstalk');
   assert.match(m.text, /HTTP 503/);
   assert.doesNotMatch(m.text, /also tried/);
+  assert.match(m.text, /HTTP 503: busy says no/);
   ok('no fallbackModels: one try, the plain error');
 
   n0 = (await messages()).length;
