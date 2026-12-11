@@ -114,5 +114,23 @@ assert.equal(snap.windows[0].used, 42);
 assert.equal(codexSnapshot(path.join(tmp, 'nowhere')), null);
 ok('the newest Codex rate_limits are read from its session files');
 
+// Priority: "first" before "normal", "last" only after them, whatever the strategy.
+{
+  const pr = new Accounts(path.join(tmp, "data-prio"), { baseDir: path.join(tmp, "base-prio"), home: { codex: path.join(tmp, "prio-main") } });
+  const mk = (n) => { const d = path.join(tmp, "prio-" + n); fs.mkdirSync(d); fs.writeFileSync(path.join(d, "auth.json"), "{}"); return pr.add({ label: n, home: d, existing: true }); };
+  const [x, y, z] = ["X", "Y", "Z"].map(mk);
+  pr.update(x.id, { priority: "last" });
+  pr.update(z.id, { priority: "first" });
+  for (const s of ["balance", "fill"]) {
+    pr.setStrategy(s);
+    assert.deepEqual(pr.candidates(null, "codex").map((a) => a.label), ["Z", "Y", "X"]);
+  }
+  assert.equal(pr.info().codex.find((a) => a.id === x.id).priority, "last");
+  pr.update(x.id, { priority: "normal" });
+  assert.equal(pr.get(x.id).priority, undefined);
+  assert.throws(() => pr.update(y.id, { priority: "urgent" }), /first, normal or last/);
+  ok("priority: Use first, then Normal, then Last resort (both strategies)");
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\naccounts: ${passed} checks passed`);

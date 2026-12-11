@@ -1555,7 +1555,7 @@ async function handleApi(req, res, url, me) {
         }
         case 'update': {
           const a = own(body.id);
-          accounts.update(a.id, { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit });
+          try400(() => accounts.update(a.id, { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit, priority: body.priority }));
           return send(res, 200, { ok: true });
         }
         case 'start':
@@ -2059,7 +2059,7 @@ async function handleAdmin(req, res, url, me) {
       return send(res, 200, { ok: true, ...(await usageProbe.refresh({ force: true })) });
     case 'accounts/update':
       if (!accounts.get(String(body.id ?? '')) || accounts.get(String(body.id)).owner) throw httpError(404, 'No such account');
-      accounts.update(String(body.id ?? ''), { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit });
+      tryOr400(() => accounts.update(String(body.id ?? ''), { label: body.label, enabled: body.enabled, clearLimit: body.clearLimit, priority: body.priority }));
       return send(res, 200, { ok: true });
     case 'accounts/remove':
       if (!accounts.get(String(body.id ?? '')) || accounts.get(String(body.id)).owner) throw httpError(404, 'No such account');
